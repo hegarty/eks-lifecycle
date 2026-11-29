@@ -82,10 +82,15 @@ func (d dynamoLocker) Acquire(meta lock.Meta) (func() error, error) {
 	release := func() error {
 		values, _ := json.Marshal(map[string]map[string]string{":o": {"S": token}})
 		key, _ := json.Marshal(map[string]map[string]string{"LockID": {"S": d.key}})
+		// "Owner" is a DynamoDB reserved word: it must go through an
+		// expression attribute name, or the call fails validation and the
+		// lock is never released (found on the first pipeline run).
+		names, _ := json.Marshal(map[string]string{"#o": "Owner"})
 		_, err := d.runner.Run(context.Background(), runx.Cmd{Name: "aws", Args: d.awsArgs("dynamodb", "delete-item",
 			"--table-name", d.table,
 			"--key", string(key),
-			"--condition-expression", "Owner = :o",
+			"--condition-expression", "#o = :o",
+			"--expression-attribute-names", string(names),
 			"--expression-attribute-values", string(values),
 		)})
 		var exitErr *runx.ExitError
