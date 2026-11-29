@@ -1,0 +1,27 @@
+name: TruffleHog Secret Scan
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  trufflehog:
+    name: trufflehog
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+
+      - name: TruffleHog OSS
+        uses: trufflesecurity/trufflehog@23255461ddf3958c4d949d89925b03eaf263d838
+        with:
+          extra_args: --results=verified,unknown
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
