@@ -28,8 +28,8 @@ execute must come only from reviewed, protected sources:
 |---|---|---|
 | Runner image (`eks-lifecycle` binary, tools, scripts) | this repo's `main`, built by `eks-lifecycle-runner-image` | Branch ruleset: PRs, signed commits, required TruffleHog + CI. Every downloaded tool is SHA-256-pinned. |
 | Infrastructure definitions | `hegarty/eks-prod` `main` | Same rulesets (managed by `hegarty/github_policy-as-code`). |
-| Terraform modules | `hegarty/terraform` tags | Same rulesets; tags created by `make release`. |
-| Buildspecs | Inline in `infra/modules/pipelines`, set by `terraform apply` | Only an AWS admin can change them; the pipelines cannot. |
+| Terraform modules (incl. the pipelines' own: `eks_lifecycle/*`) | `hegarty/terraform` tags, pinned in `infra/live` | Same rulesets; tags created by `make release`. |
+| Buildspecs | Inline in `hegarty/terraform` `eks_lifecycle/pipelines`, set by `terraform apply` | Only an AWS admin can change them; the pipelines cannot. |
 
 Hard rules the design relies on:
 

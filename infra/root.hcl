@@ -5,7 +5,7 @@
 #
 # Applied by a human with admin credentials, never by the pipelines
 # themselves (they cannot modify their own definitions or roles - see
-# modules/pipelines guardrails).
+# the guardrails in hegarty/terraform's eks_lifecycle/pipelines module).
 #
 # Nothing here is secret: the account ID and resource names are already
 # public in hegarty/eks-prod. Never add credentials, tokens or email
@@ -15,6 +15,13 @@ locals {
   account_name = "eks-prod"
   account_id   = "868150784168"
   aws_region   = "us-east-1"
+
+  # Modules live in the central hegarty/terraform repo, consumed by tag
+  # (`<module-path>/vX.Y.Z`), same convention as hegarty/eks-prod. HTTPS,
+  # not SSH: the repo is public, so no credentials are needed anywhere.
+  # $MODULE_SOURCE (a local checkout) overrides it for local iteration.
+  remote_source = "git::https://github.com/hegarty/terraform.git"
+  module_source = get_env("MODULE_SOURCE", "") != "" ? "${get_env("MODULE_SOURCE")}/%s" : "${local.remote_source}//%s"
 }
 
 generate "provider" {

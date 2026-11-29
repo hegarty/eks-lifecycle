@@ -280,7 +280,7 @@ So: `up` will install Flux as a platform add-on, and `eks-lifecycle` ends at "pl
 now (unused) and can be removed once Flux lands. Per-app *AWS* resources (Pod Identity roles,
 RDS, S3, ECR, secrets) stay in `eks-prod`.
 
-**Automation: two CodePipelines, in this repository's `infra/`** (see `infra/README.md` and
+**Automation: two CodePipelines, deployed from this repository's `infra/`** (Terragrunt units; the modules are `eks_lifecycle/*` in the central `hegarty/terraform` repo, consumed by tag) (see `infra/README.md` and
 `SECURITY.md`). `eks-lifecycle-up` runs Platform up → Apps (wait for Flux to converge;
 placeholder) → Verify. `eks-lifecycle-down` runs Apps (suspend Flux and prune, so load
 balancers created by app Ingresses/Services are deleted before the VPC routes go;
