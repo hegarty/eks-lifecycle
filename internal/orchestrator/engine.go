@@ -81,7 +81,7 @@ type RetryPolicy struct {
 func DefaultRetryPolicy() RetryPolicy {
 	return RetryPolicy{
 		MaxAttempts: 3,
-		Backoff:     func(attempt int) time.Duration { return time.Duration(attempt) * 2 * time.Second },
+		Backoff:     func(attempt int) time.Duration { return time.Duration(attempt) * 10 * time.Second }, // AWS eventual consistency is seconds, not milliseconds
 		Retryable:   IsTransient,
 	}
 }
@@ -174,26 +174,7 @@ func (e *Engine) Up(ctx context.Context, opts UpOptions) error {
 func (e *Engine) stepUp(ctx context.Context, node *tgraph.Node, dryRun bool) (skipped bool, err error) {
 	switch node.Kind {
 	case tgraph.KindUnit:
-		var outcome PlanOutcome
-		err := e.withRetry(ctx, node.ID, func(ctx context.Context) error {
-			var perr error
-			outcome, perr = e.Units.Plan(ctx, node.ID, false)
-			return perr
-		})
-		if err != nil {
-			return false, fmt.Errorf("planning: %w", err)
-		}
-		if dryRun {
-			e.logger().Info("dry-run: would apply", "unit", node.ID, "has_changes", outcome.HasChanges)
-			return false, nil
-		}
-		if !outcome.HasChanges {
-			e.logger().Info("no changes", "unit", node.ID)
-			return false, nil
-		}
-		return false, e.withRetry(ctx, node.ID, func(ctx context.Context) error {
-			return e.Units.Apply(ctx, node.ID, outcome)
-		})
+		return false, e.runUnit(ctx, node.ID, false, dryRun)
 
 	case tgraph.KindManifest:
 		if dryRun {
@@ -271,26 +252,7 @@ func (e *Engine) Down(ctx context.Context, opts DownOptions) error {
 func (e *Engine) stepDown(ctx context.Context, node *tgraph.Node, dryRun bool) (skipped bool, err error) {
 	switch node.Kind {
 	case tgraph.KindUnit:
-		var outcome PlanOutcome
-		err := e.withRetry(ctx, node.ID, func(ctx context.Context) error {
-			var perr error
-			outcome, perr = e.Units.Plan(ctx, node.ID, true)
-			return perr
-		})
-		if err != nil {
-			return false, fmt.Errorf("planning destroy: %w", err)
-		}
-		if dryRun {
-			e.logger().Info("dry-run: would destroy", "unit", node.ID, "has_changes", outcome.HasChanges)
-			return false, nil
-		}
-		if !outcome.HasChanges {
-			e.logger().Info("already gone", "unit", node.ID)
-			return false, nil
-		}
-		return false, e.withRetry(ctx, node.ID, func(ctx context.Context) error {
-			return e.Units.Apply(ctx, node.ID, outcome)
-		})
+		return false, e.runUnit(ctx, node.ID, true, dryRun)
 
 	case tgraph.KindManifest:
 		if dryRun {
@@ -317,6 +279,37 @@ func (e *Engine) stepDown(ctx context.Context, node *tgraph.Node, dryRun bool) (
 	default:
 		return false, fmt.Errorf("unknown node kind %q for %s", node.Kind, node.ID)
 	}
+}
+
+// runUnit plans and (unless dry-run or no changes) applies one Terragrunt
+// unit. Each retry attempt RE-PLANS before applying: after a transient
+// failure part-way through an apply, the saved plan is stale and Terraform
+// refuses it, so retrying the same plan file could never succeed. (Seen
+// live: destroying the NAT gateway's EIP raced AWS's own ENI cleanup -
+// "InvalidNetworkInterfaceID.NotFound" - after the NAT itself was gone.)
+func (e *Engine) runUnit(ctx context.Context, id string, destroy, dryRun bool) error {
+	planning := "planning"
+	if destroy {
+		planning = "planning destroy"
+	}
+	return e.withRetry(ctx, id, func(ctx context.Context) error {
+		outcome, err := e.Units.Plan(ctx, id, destroy)
+		if err != nil {
+			return fmt.Errorf("%s: %w", planning, err)
+		}
+		switch {
+		case dryRun:
+			e.logger().Info("dry-run: would "+map[bool]string{false: "apply", true: "destroy"}[destroy], "unit", id, "has_changes", outcome.HasChanges)
+			return nil
+		case !outcome.HasChanges && destroy:
+			e.logger().Info("already gone", "unit", id)
+			return nil
+		case !outcome.HasChanges:
+			e.logger().Info("no changes", "unit", id)
+			return nil
+		}
+		return e.Units.Apply(ctx, id, outcome)
+	})
 }
 
 func (e *Engine) withRetry(ctx context.Context, label string, fn func(context.Context) error) error {

@@ -26,6 +26,10 @@ var transientMarkers = []string{
 	// credentials and two got "GetRoleCredentials, https response error
 	// StatusCode: 0" (2026-11-28/29), and across a laptop sleep/wake.
 	"send request failed",
+	// AWS eventual consistency during teardown: e.g. releasing a NAT
+	// gateway's EIP after the NAT (and its ENI) are gone fails with the ENI
+	// "not found" until EC2 catches up. Retrying (which re-plans) succeeds.
+	"InvalidNetworkInterfaceID.NotFound",
 	"failed to refresh cached credentials",
 	"StatusCode: 0,",
 }

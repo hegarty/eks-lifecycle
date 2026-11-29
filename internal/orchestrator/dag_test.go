@@ -171,3 +171,45 @@ func TestIsTransient_LooksAtFullCommandOutput(t *testing.T) {
 		t.Error("a real configuration error must not be retried")
 	}
 }
+
+// flakyUnits fails the first Apply of a unit with a transient error, then
+// succeeds; it records how many times each unit was PLANNED.
+type flakyUnits struct {
+	mu      sync.Mutex
+	planned map[string]int
+	applied map[string]int
+}
+
+func (f *flakyUnits) Plan(_ context.Context, id string, _ bool) (PlanOutcome, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.planned[id]++
+	return PlanOutcome{HasChanges: true, PlanFile: id + ".plan"}, nil
+}
+
+func (f *flakyUnits) Apply(_ context.Context, id string, _ PlanOutcome) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.applied[id]++
+	if f.applied[id] == 1 {
+		return fakeOutputErr{out: "Error: deleting EC2 EIP: api error InvalidNetworkInterfaceID.NotFound"}
+	}
+	return nil
+}
+
+func TestRetry_ReplansBeforeReapplying(t *testing.T) {
+	g, err := tgraph.Build([]tgraph.UnitDep{{Path: "networking/nat"}}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := &flakyUnits{planned: map[string]int{}, applied: map[string]int{}}
+	e := newTestEngine(g, u, 1)
+	e.Retry = RetryPolicy{MaxAttempts: 3, Backoff: func(int) time.Duration { return 0 }, Retryable: IsTransient}
+
+	if err := e.Down(context.Background(), DownOptions{Confirmed: true}); err != nil {
+		t.Fatalf("Down should succeed after a transient failure: %v", err)
+	}
+	if u.applied["networking/nat"] != 2 || u.planned["networking/nat"] != 2 {
+		t.Errorf("expected plan+apply twice (re-plan on retry), got planned=%d applied=%d", u.planned["networking/nat"], u.applied["networking/nat"])
+	}
+}
