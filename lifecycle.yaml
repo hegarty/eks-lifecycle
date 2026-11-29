@@ -1,0 +1,253 @@
+# eks-lifecycle manifest for the eks-prod Terragrunt repo.
+#
+# Node IDs throughout this file are Terragrunt unit paths relative to
+# infra.repo_path (exactly what `terragrunt find --dag --json` reports), or
+# "manifest:<name>" for the one non-Terragrunt, kubectl-applied step, or
+# the application's own name under `applications:`.
+#
+# Everything in `infra.overrides`/`infra.manifests` below exists because
+# Terragrunt's own `dependency` blocks can't express it — see ADR.md's
+# "Dependency ordering" section for why each one is here.
+
+version: 1
+
+infra:
+  # Override at the command line with --repo, or $EKS_LIFECYCLE_REPO.
+  # Relative to the directory eks-lifecycle is run from (a sibling eks-prod
+  # checkout); override with --repo or $EKS_LIFECYCLE_REPO (CodeBuild does).
+  repo_path: ../eks-prod
+
+  aws:
+    account_name: eks-prod # used only to derive the state bucket name
+    account_id: "868150784168"
+    region: us-east-1
+
+  # Readiness/cleanup wiring the engine itself has no EKS/Karpenter-specific
+  # knowledge of — see cmd/eks-lifecycle/readiness.go.
+  cluster_name: eks-prod
+  cluster_unit: us-east-1/eks/cluster
+  node_group_unit: us-east-1/eks/system_node_group
+  karpenter_manifest: manifest:karpenter-crds
+  # Before tearing down the static PVs for the retained EBS volumes, delete
+  # the PVCs bound to them (StatefulSet PVCs survive helm uninstall, and the
+  # pv-protection finalizer otherwise blocks the PV delete until it times
+  # out). PVs are Retain: the EBS data is never touched.
+  persistent_volumes_unit: us-east-1/eks/storage/static_pvs
+  persistent_volume_selector: eks-prod/persistent=true
+
+  overrides:
+    # --- Durable foundations: retained by a default `down` -----------------
+    - path: us-east-1/networking/vpc
+      tier: foundation
+      retain: true
+      retain_reason: "workloads/commerce-intel/rds sits inside this VPC's subnets; destroying the VPC would force destroying RDS with it"
+
+    - path: us-east-1/workloads/commerce-intel/rds
+      tier: foundation
+      retain: true
+      retain_reason: "deletion_protection=true in Terraform — destroy is blocked until a human disables it by hand; this tool never flips that input itself"
+
+    - path: us-east-1/workloads/commerce-intel/s3/raw_archive
+      tier: foundation
+      retain: true
+      retain_reason: "force_destroy=false — the durable raw-event replay archive; see shop_docs/docs/disaster-recovery.md"
+
+    - path: us-east-1/workloads/commerce-intel/secrets/shopify_devmoto
+      tier: foundation
+      retain: true
+      retain_reason: "holds the Shopify Admin API token/webhook secret, populated out-of-band — not reproducible by re-applying Terraform"
+
+    - path: us-east-1/workloads/commerce-intel/secrets/sms_provider
+      tier: foundation
+      retain: true
+      retain_reason: "holds an SMS vendor API key, populated out-of-band"
+
+    - path: us-east-1/workloads/commerce-intel/ecr/shop-analytics
+      tier: foundation
+      retain: true
+      retain_reason: "holds pushed container images (last 10 tagged); not reproducible by re-applying Terraform"
+    - path: us-east-1/workloads/commerce-intel/ecr/shop-ingestor
+      tier: foundation
+      retain: true
+      retain_reason: "holds pushed container images (last 10 tagged); not reproducible by re-applying Terraform"
+    - path: us-east-1/workloads/commerce-intel/ecr/shop-notifier
+      tier: foundation
+      retain: true
+      retain_reason: "holds pushed container images (last 10 tagged); not reproducible by re-applying Terraform"
+
+    - path: us-east-1/workloads/commerce-intel/budgets
+      tier: foundation
+      retain: true
+      retain_reason: "cost-alerting config, independent of cluster lifecycle — no reason to ever tear it down with the cluster"
+
+    - path: us-east-1/account/service_linked_roles
+      tier: foundation
+      retain: true
+      retain_reason: "account-wide IAM service-linked roles (AWSServiceRoleForEC2Spot) — exist once per AWS account, not per cluster; deleting them breaks spot for everything in the account until re-created"
+
+    - path: us-east-1/eks/logging/cloudwatch_log_groups
+      tier: foundation
+      retain: true
+      retain_reason: "CloudWatch log groups for container logs and Kubernetes Events — the durable copy of cluster logs (Loki's copy dies with the cluster). Retaining them is the point: logs from a torn-down cluster stay queryable for their 30-day retention"
+
+    - path: us-east-1/eks/persistent/ebs_volumes
+      tier: foundation
+      retain: true
+      retain_reason: "the stateful workloads' data (Redpanda, Loki, Tempo, Prometheus, Grafana). Kept across every teardown and re-attached on up via eks/storage/static_pvs; the module also sets prevent_destroy, so even --include-retained fails rather than deleting data"
+
+    - path: us-east-1/eks/persistent/grafana_admin_secret
+      tier: foundation
+      retain: true
+      retain_reason: "Grafana admin credentials in Secrets Manager (populated out-of-band, not reproducible from Terraform); re-materialised into the cluster on every up"
+
+    # --- Hidden ordering --------------------------------------------------
+    # Steps run in PARALLEL (eks-lifecycle --parallelism), so every ordering
+    # requirement must be an explicit edge - lexical luck no longer applies.
+    # Each edge below is also, reversed, a teardown requirement: `down` tears
+    # a node down only after everything listed as depending on it.
+
+    # Nodes need NAT egress to bootstrap (private worker subnets), the node
+    # access entry must exist before EKS auto-creates a clashing one for the
+    # managed node group, and every later step that talks to the Kubernetes
+    # API needs the admin (users) access entry. Reversed: on down, NAT/routes
+    # outlive every node, and API access outlives everything in-cluster.
+    - path: us-east-1/eks/system_node_group
+      tier: disposable
+      extra_depends_on:
+        - us-east-1/networking/routes/worker
+        - us-east-1/networking/routes/public
+        - us-east-1/networking/routes/controller
+        - us-east-1/eks/access_entries/nodes
+        - us-east-1/eks/access_entries/users
+        - us-east-1/eks/access_entries/automation
+
+    # Kubernetes-API units that don't need a node, only API access.
+    - path: us-east-1/eks/storage_class
+      tier: disposable
+      extra_depends_on: [us-east-1/eks/access_entries/users, us-east-1/eks/access_entries/automation]
+    - path: us-east-1/eks/addons/karpenter_crds
+      tier: disposable
+      extra_depends_on: [us-east-1/eks/access_entries/users, us-east-1/eks/access_entries/automation]
+    - path: us-east-1/eks/storage/static_pvs
+      tier: disposable
+      extra_depends_on: [us-east-1/eks/access_entries/users, us-east-1/eks/access_entries/automation]
+    - path: us-east-1/eks/addons/observability_namespace
+      tier: disposable
+      extra_depends_on: [us-east-1/eks/access_entries/users, us-east-1/eks/access_entries/automation]
+
+    # Cilium taints every new node (node.cilium.io/agent-not-ready) until its
+    # agent runs, so nothing else schedules before it. Every Helm release sets
+    # wait=true/atomic=true, so a release whose pods can't schedule times out.
+    - path: us-east-1/eks/addons/cilium
+      tier: disposable
+      extra_depends_on: [us-east-1/eks/system_node_group]
+    - path: us-east-1/eks/addons/pod_identity_agent
+      tier: disposable
+      extra_depends_on: [us-east-1/eks/system_node_group]
+    - path: us-east-1/eks/addons/ebs_csi/addon
+      tier: disposable
+      extra_depends_on: [us-east-1/eks/addons/cilium]
+    - path: us-east-1/eks/addons/cert_manager
+      tier: disposable
+      extra_depends_on: [us-east-1/eks/system_node_group, us-east-1/eks/addons/cilium]
+
+    # Karpenter gets AWS credentials via Pod Identity. Reversed, this is what
+    # keeps Karpenter alive on `down` until its NodePool is deleted and its
+    # EC2 instances are confirmed terminated (manifest:karpenter-crds depends
+    # on addons/karpenter, which depends on cilium, the pod identity agent
+    # and - via the node group - NAT egress). Without these, a parallel
+    # teardown could pull networking/credentials/egress out from under
+    # Karpenter mid-cleanup and orphan EC2 instances.
+    - path: us-east-1/eks/addons/karpenter
+      tier: disposable
+      extra_depends_on:
+        - us-east-1/eks/system_node_group
+        - us-east-1/eks/addons/cilium
+        - us-east-1/eks/addons/pod_identity_agent
+
+    # Stateful workloads: their PVCs must bind to the pre-created static PVs
+    # (persistent EBS data) - so static_pvs + the EBS CSI driver come first.
+    # The volumes are all in us-east-1a and Redpanda requires on-demand
+    # Karpenter capacity, so Karpenter's NodePool must exist first too.
+    # Reversed: they're uninstalled before the NodePool is deleted, so no
+    # karpenter.sh/do-not-disrupt pod (Redpanda) can block node termination.
+    - path: us-east-1/eks/addons/kube_prometheus_stack
+      tier: disposable
+      extra_depends_on:
+        - us-east-1/eks/system_node_group
+        - us-east-1/eks/addons/cilium
+        - us-east-1/eks/addons/ebs_csi/addon
+        - us-east-1/eks/storage/static_pvs
+        - us-east-1/eks/addons/observability_namespace
+        - manifest:karpenter-crds
+    - path: us-east-1/eks/addons/loki
+      tier: disposable
+      extra_depends_on:
+        - us-east-1/eks/system_node_group
+        - us-east-1/eks/addons/cilium
+        - us-east-1/eks/addons/ebs_csi/addon
+        - us-east-1/eks/storage/static_pvs
+        - us-east-1/eks/addons/observability_namespace
+        - manifest:karpenter-crds
+    - path: us-east-1/eks/addons/tempo
+      tier: disposable
+      extra_depends_on:
+        - us-east-1/eks/system_node_group
+        - us-east-1/eks/addons/cilium
+        - us-east-1/eks/addons/ebs_csi/addon
+        - us-east-1/eks/storage/static_pvs
+        - us-east-1/eks/addons/observability_namespace
+        - manifest:karpenter-crds
+    - path: us-east-1/eks/addons/redpanda
+      tier: disposable
+      extra_depends_on:
+        - us-east-1/eks/system_node_group
+        - us-east-1/eks/addons/cilium
+        - us-east-1/eks/addons/ebs_csi/addon
+        - us-east-1/eks/storage/static_pvs
+        - manifest:karpenter-crds
+
+    # Log/event collectors: AWS credentials via Pod Identity (CloudWatch),
+    # and they install into the observability namespace.
+    - path: us-east-1/eks/addons/otel_collector
+      tier: disposable
+      extra_depends_on:
+        - us-east-1/eks/system_node_group
+        - us-east-1/eks/addons/cilium
+        - us-east-1/eks/addons/pod_identity_agent
+        - us-east-1/eks/addons/observability_namespace
+    - path: us-east-1/eks/addons/otel_agent
+      tier: disposable
+      extra_depends_on:
+        - us-east-1/eks/system_node_group
+        - us-east-1/eks/addons/cilium
+        - us-east-1/eks/addons/pod_identity_agent
+        - us-east-1/eks/addons/observability_namespace
+
+  manifests:
+    - name: karpenter-crds
+      path: manifests/karpenter
+      apply: [kubectl, apply, -f, manifests/karpenter]
+      delete: [kubectl, delete, -f, manifests/karpenter, --ignore-not-found]
+      # Needs the Karpenter CRDs (installed by the Helm release) AND the
+      # access entry so nodes it launches can join the cluster.
+      depends_on:
+        - us-east-1/eks/addons/karpenter
+        - us-east-1/eks/access_entries/karpenter_node
+
+confirmation:
+  destroy_phrase: eks-prod
+
+# Shared lock (DynamoDB, the Terraform lock table) so a scheduled pipeline
+# run, the other pipeline, and a laptop run can never overlap. A lock older
+# than stale_after is treated as abandoned - keep it above the CodeBuild
+# timeout (infra/: 120 min).
+lock:
+  backend: dynamodb
+  stale_after: 3h
+
+# Applications are NOT deployed by this tool: app deployment is GitOps
+# (Flux), reconciled by the cluster itself after every `up` - see ADR.md,
+# "Update: application deployment moves out". The pipelines' apps stages are
+# placeholders until the apps have charts. Kept empty on purpose.
+applications: []

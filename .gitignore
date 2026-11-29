@@ -1,0 +1,29 @@
+# Compiled binary (built via `make build`)
+/eks-lifecycle
+
+# Runtime state (lock files, execution history, saved plans) — this program
+# defaults all of it to outside the repo (~/.local/state/eks-lifecycle), but
+# ignore the conventional in-repo paths defensively in case they're ever
+# pointed here via --plan or lifecycle.yaml's lock.dir.
+/.lifecycle/
+*.tfplan
+plan-manifest.json
+
+go.work
+go.work.sum
+
+# Terraform/Terragrunt (infra/): caches, local state and plans never belong in Git.
+.terragrunt-cache/
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+# Variable files can carry secrets (e.g. alert_email) - pass TF_VAR_* instead.
+*.tfvars
+*.tfvars.json
+# Local credentials/env files, defensively.
+.env
+.env.*
+*.pem
+*.key
+# NOTE: .terraform.lock.hcl IS committed (pins provider versions + checksums).
