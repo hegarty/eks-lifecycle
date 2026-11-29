@@ -363,7 +363,16 @@ func (e *Engine) acquireLock(operation string) (func() error, error) {
 		}
 		return nil, err
 	}
-	return release, nil
+	// Callers `defer release()`, which discards the error - so surface it
+	// here: a lock that silently fails to release blocks every later run
+	// until it goes stale.
+	return func() error {
+		if err := release(); err != nil {
+			e.logger().Error("failed to release the lifecycle lock; later runs will be refused until it goes stale or `eks-lifecycle unlock --force` is run", "operation", operation, "error", err)
+			return err
+		}
+		return nil
+	}, nil
 }
 
 // applyFrom returns the suffix of order starting at (and including) from. An

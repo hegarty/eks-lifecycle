@@ -32,8 +32,17 @@ func TestDynamoLock_AcquireAndReleaseOwnLock(t *testing.T) {
 	if !strings.Contains(put, "attribute_not_exists(LockID) OR StartedAt < :cutoff") || !strings.Contains(put, `"N":"989200"`) {
 		t.Errorf("put-item must be conditional with cutoff now-3h (989200): %s", put)
 	}
-	if del := strings.Join(calls[1].Args, " "); !strings.Contains(del, "Owner = :o") {
-		t.Errorf("release must only delete our own lock: %s", del)
+	del := strings.Join(calls[1].Args, " ")
+	if !strings.Contains(del, "#o = :o") || !strings.Contains(del, `{"#o":"Owner"}`) {
+		t.Errorf("release must only delete our own lock, via an attribute name (Owner is reserved): %s", del)
+	}
+	// Guard against any DynamoDB reserved word appearing bare in an expression.
+	for _, c := range calls {
+		for i, a := range c.Args {
+			if strings.HasSuffix(a, "-expression") && i+1 < len(c.Args) && strings.Contains(c.Args[i+1], "Owner") {
+				t.Errorf("reserved word Owner used directly in %s: %s", a, c.Args[i+1])
+			}
+		}
 	}
 }
 
