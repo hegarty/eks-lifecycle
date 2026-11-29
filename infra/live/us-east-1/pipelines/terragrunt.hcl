@@ -1,9 +1,15 @@
+locals {
+  module_path    = "eks_lifecycle/pipelines"
+  module_version = "v1.0.0"
+}
+
 include "root" {
-  path = find_in_parent_folders("root.hcl")
+  path   = find_in_parent_folders("root.hcl")
+  expose = true
 }
 
 terraform {
-  source = "${get_repo_root()}/infra/modules/pipelines"
+  source = format(include.root.locals.module_source, "${local.module_path}?ref=${local.module_path}/${local.module_version}")
 }
 
 dependency "runner_image" {

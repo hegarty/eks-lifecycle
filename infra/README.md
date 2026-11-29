@@ -29,11 +29,15 @@ infra/
   root.hcl                       remote state (eks-prod's bucket, key prefix eks-lifecycle/), provider
   runner/Dockerfile              runner image: eks-lifecycle + pinned, checksum-verified tools
   runner/scripts/                verify-up.sh, verify-down.sh, apps.sh (baked into the image)
-  modules/runner_image/          ECR repository + image build project
-  modules/pipelines/             roles, CodeBuild stages, the two pipelines, schedules, alerts
-  live/us-east-1/runner_image/   Terragrunt unit
-  live/us-east-1/pipelines/      Terragrunt unit
+  live/us-east-1/runner_image/   Terragrunt unit → hegarty/terraform eks_lifecycle/runner_image
+  live/us-east-1/pipelines/      Terragrunt unit → hegarty/terraform eks_lifecycle/pipelines
 ```
+
+The Terraform modules live in the central [`hegarty/terraform`](https://github.com/hegarty/terraform)
+repository (`eks_lifecycle/runner_image`: ECR + image build; `eks_lifecycle/pipelines`: roles,
+CodeBuild stages, the two pipelines, schedules, alerts), consumed by tag over HTTPS. To change
+one: change it there, `make release` a new version, then bump `module_version` in the unit here.
+For local iteration, point `$MODULE_SOURCE` at a checkout of that repo.
 
 These units are separate from `hegarty/eks-prod` on purpose: `eks-lifecycle down` never
 discovers or destroys them, so the pipelines always outlive the cluster they manage.
@@ -60,7 +64,7 @@ aws codepipeline start-pipeline-execution --name eks-lifecycle-up
 # After merging a change to this repo: rebuild the runner image the pipelines use
 aws codebuild start-build --project-name eks-lifecycle-runner-image
 
-# Turn on the daily schedule (times are UTC; see modules/pipelines/variables.tf)
+# Turn on the daily schedule (times are UTC; see hegarty/terraform eks_lifecycle/pipelines/variables.tf)
 #   live/us-east-1/pipelines/terragrunt.hcl: schedules_enabled = true, then apply
 
 # Failure alerts by email (the address is never committed)
