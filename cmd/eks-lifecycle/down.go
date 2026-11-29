@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hegarty/eks-lifecycle/internal/awscli"
 	"github.com/hegarty/eks-lifecycle/internal/config"
 	"github.com/hegarty/eks-lifecycle/internal/k8s"
 	"github.com/hegarty/eks-lifecycle/internal/orchestrator"
@@ -67,6 +68,22 @@ func cmdDown(ctx context.Context, args []string) (int, error) {
 	}
 
 	eng := buildEngine(cfg, g, appList, runner, c.profile, planDir, preplanned, c.logger())
+
+	// Point kubectl at the cluster ourselves: a fresh runner (CodeBuild) has
+	// no kubeconfig, and the kubectl-based steps (Karpenter manifest delete,
+	// PVC release) would otherwise talk to localhost. If the cluster is
+	// already gone, there is nothing left for those steps to delete.
+	if !*dryRun {
+		clusterUp, err := prepareClusterAccess(ctx, runner, cfg, c.profile)
+		if err != nil {
+			return exitGenericFailure, err
+		}
+		if !clusterUp {
+			c.logger().Warn("cluster is not ACTIVE (absent or deleting): skipping kubectl-based teardown steps; the Karpenter EC2 termination check still runs", "cluster", cfg.Infra.ClusterName)
+			eng.PreDeleteHooks = nil
+			eng.Manifests = skipManifestDeletes{inner: eng.Manifests}
+		}
+	}
 
 	if err := eng.Down(ctx, orchestrator.DownOptions{IncludeRetained: *includeRetained, DryRun: *dryRun, Confirmed: confirmed}); err != nil {
 		return mapEngineErr(ctx, err)
@@ -140,3 +157,39 @@ func buildPostDeleteHooks(cfg *config.Config, runner runx.Runner, profile string
 	}
 	return hooks
 }
+
+// prepareClusterAccess writes a kubeconfig entry for the cluster if it is
+// ACTIVE and reports whether it is. "Not found" means already torn down
+// (false, nil); any other lookup failure is returned - it must not be
+// mistaken for "nothing to clean up".
+func prepareClusterAccess(ctx context.Context, runner runx.Runner, cfg *config.Config, profile string) (bool, error) {
+	if cfg.Infra.ClusterName == "" {
+		return true, nil // no cluster wiring configured: leave kubectl as-is
+	}
+	st, err := awscli.DescribeCluster(ctx, runner, profile, cfg.Infra.AWS.Region, cfg.Infra.ClusterName)
+	if err != nil {
+		var exitErr *runx.ExitError
+		if errors.As(err, &exitErr) && strings.Contains(exitErr.Result.Stderr, "ResourceNotFoundException") {
+			return false, nil
+		}
+		return false, fmt.Errorf("checking cluster %s before teardown: %w", cfg.Infra.ClusterName, err)
+	}
+	if st.Status != "ACTIVE" {
+		return false, nil
+	}
+	if err := awscli.UpdateKubeconfig(ctx, runner, profile, cfg.Infra.AWS.Region, cfg.Infra.ClusterName); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// skipManifestDeletes is used when the cluster is already gone: there is
+// nothing for `kubectl delete` to delete, and no API server to ask.
+type skipManifestDeletes struct {
+	inner orchestrator.ManifestExecutor
+}
+
+func (s skipManifestDeletes) Apply(ctx context.Context, id string) error {
+	return s.inner.Apply(ctx, id)
+}
+func (s skipManifestDeletes) Delete(context.Context, string) error { return nil }
