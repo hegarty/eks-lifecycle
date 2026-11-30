@@ -233,6 +233,22 @@ infra:
         - us-east-1/eks/addons/pod_identity_agent
         - us-east-1/eks/addons/observability_namespace
 
+    # Flux (shop_docs ADR-0013): the app deploy path. Installed here as a
+    # platform add-on; it then syncs hegarty/eks-prod-gitops by itself. No
+    # AWS credentials, so no pod_identity_agent edge. flux -> flux_operator
+    # is a Terragrunt `dependencies` edge (the FluxInstance CRD).
+    #
+    # TODO before the first app that creates a load balancer: a pre-destroy
+    # step on addons/flux that deletes the app Kustomizations (prune) and
+    # waits for them to go. Deleting the FluxInstance uninstalls Flux but
+    # LEAVES what it deployed, which would orphan the load balancers.
+    - path: us-east-1/eks/addons/flux_operator
+      tier: disposable
+      extra_depends_on: [us-east-1/eks/system_node_group, us-east-1/eks/addons/cilium]
+    - path: us-east-1/eks/addons/flux
+      tier: disposable
+      extra_depends_on: [us-east-1/eks/system_node_group, us-east-1/eks/addons/cilium]
+
   manifests:
     - name: karpenter-crds
       path: manifests/karpenter
