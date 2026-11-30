@@ -148,8 +148,9 @@ warning; unchanged from the original assessment.
 ## Pipeline validation (2026-11-29/30)
 
 `eks-lifecycle-down` then `eks-lifecycle-up`, started by hand via
-`aws codepipeline start-pipeline-execution`, exactly as a schedule would. Five runs; every
-failure was a real bug, fixed through a PR, the runner image rebuilt, and the run repeated:
+`aws codepipeline start-pipeline-execution`, exactly as a schedule would. Six runs; every
+failure was a real bug, fixed through a PR, the runner image rebuilt, and the run (or just the
+failed stage) repeated. **Result: both pipelines pass end to end, verified.**
 
 | Run | Result | Cause → fix |
 |---|---|---|
@@ -158,6 +159,8 @@ failure was a real bug, fixed through a PR, the runner image rebuilt, and the ru
 | 3 | PlatformDown failed | NAT EIP release raced EC2's own ENI cleanup (`InvalidNetworkInterfaceID.NotFound`); retry would have reused a stale saved plan → classified transient, and every retry now re-plans before applying, 10s/20s backoff (#6) |
 | 4 | PlatformDown failed | PV deletes hung on `external-attacher/ebs-csi-aws-com` finalizers: the parallel teardown removed the EBS CSI driver first → `static_pvs` now ordered after `ebs_csi/addon` (#7). Stuck run recovered by hand: every PV was Retain, volume `available`, no VolumeAttachment |
 | 5 | **down: all 4 stages passed** | VerifyDown: cluster gone, 0 NAT gateways, 0 node-group/Karpenter instances, all 5 persistent volumes present and `available` |
+| 5 | up: PlatformUp + AppsUp passed, VerifyUp failed | (a) VerifyUp listed Nodes, which the read-only role's `AmazonEKSViewPolicy` can't (cluster-scoped); `AmazonEKSAdminViewPolicy` would also expose Secrets → node health from EC2 + all-DaemonSets-ready instead (#9). Retried only the VerifyUp stage: permissions fine. (b) It then caught a real fault: Prometheus OOMKilled at 1Gi replaying its WAL from the persistent volume → eks-prod#26 (1Gi/2Gi) |
+| 6 | **up: all 4 stages passed** | Re-run on the live cluster, idempotent: 51 steps, only 2 in-place changes (the Prometheus fix, plus the node group's known perpetual launch-template diff). VerifyUp: ACTIVE, running node, 5/5 PVCs re-bound via `ebs-static`, every Deployment/StatefulSet/DaemonSet ready; Prometheus 0 restarts at 2Gi |
 
 The failure-alert path was proven by run 1: the EventBridge rule fired and SNS published
 (no subscriber yet - see Next steps).
