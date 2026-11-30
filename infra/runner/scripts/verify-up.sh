@@ -16,8 +16,15 @@ DESC="cluster $CLUSTER is ACTIVE (got $status)"; check test "$status" = "ACTIVE"
 
 aws eks update-kubeconfig --name "$CLUSTER" --region "$REGION" >/dev/null
 
-ready=$(kubectl get nodes -o json | jq '[.items[] | select(any(.status.conditions[]; .type=="Ready" and .status=="True"))] | length')
-DESC="at least one node Ready (got $ready)"; check test "$ready" -ge 1
+# Nodes: the read-only role's EKS access policy (AmazonEKSViewPolicy) is
+# namespaced and can't list cluster-scoped Nodes - and the policy that can
+# (AmazonEKSAdminViewPolicy) can also read Secrets, so it isn't used.
+# Instead: EC2 says the cluster has running instances, and every DaemonSet
+# being fully ready (checked below) shows the nodes are Ready and schedulable.
+instances=$(aws ec2 describe-instances --region "$REGION" \
+  --filters Name=instance-state-name,Values=running "Name=tag:eks:cluster-name,Values=$CLUSTER" \
+  --query 'length(Reservations[].Instances[])' --output text)
+DESC="cluster has running EC2 instances ($instances)"; check test "$instances" -ge 1
 
 # Persistent data re-attached: every PVC bound, and the stateful ones bound
 # through the `ebs-static` class - which has no provisioner, so a Bound PVC
