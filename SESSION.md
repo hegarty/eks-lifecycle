@@ -4,14 +4,14 @@ Read this first if picking up this project cold. Living document — update it a
 milestones and before ending a session. Never store credentials, tokens, sensitive Terraform
 outputs, or raw state here.
 
-**Status as of 2026-11-27**: no longer a local-only, unexercised build. This tool has now
-driven `eks-prod`'s entire real first bring-up end to end — repeated `up`/`resume` runs
-against live AWS, across several days, surfacing (and fixing) a real orchestrator bug plus a
-long tail of real infrastructure bugs in the repos it operates on. The cluster is now fully
-healthy, including the last holdout (`redpanda-console`, fixed 2026-11-27 — root cause
-turned out to be a Karpenter/security-group mismatch, nothing to do with this tool). See
-`eks-prod`'s own `SESSION.md` for the full infrastructure-side account; this file covers
-what changed in **this** tool specifically, and this tool's own next goal (see bottom).
+**Status as of 2026-11-30**: the full teardown/rebuild cycle is **automated and running in
+AWS CodePipeline**. This repository is public (`hegarty/eks-lifecycle`, protected by
+`hegarty/github_policy-as-code` rulesets); the pipelines are deployed from `infra/` using
+modules from `hegarty/terraform`. Both directions have been validated end to end, first
+from a laptop and then from the pipelines themselves - see "Pipeline validation" below.
+
+The sections between here and "Pipeline validation" are the project's earlier history
+(first bring-up, the resume bug); they're kept as a record, not as current instructions.
 
 ## Objective and constraints
 
@@ -145,69 +145,67 @@ warning; unchanged from the original assessment.
   fix landed; next real exercise of this tool should pick up from
   `access_entries/karpenter_node` onward.
 
-## Known issues and blockers
+## Pipeline validation (2026-11-29/30)
 
-The two blockers this file previously listed (placeholder admin ARN, no AWS profile for
-`868150784168`) are **both resolved** — don't re-check them, they're done. Same for
-`redpanda-console` — see above.
+`eks-lifecycle-down` then `eks-lifecycle-up`, started by hand via
+`aws codepipeline start-pipeline-execution`, exactly as a schedule would. Six runs; every
+failure was a real bug, fixed through a PR, the runner image rebuilt, and the run (or just the
+failed stage) repeated. **Result: both pipelines pass end to end, verified.**
 
-No currently-known real blocker. `resume` just hasn't been re-run against the now-fixed
-cluster yet.
+| Run | Result | Cause → fix |
+|---|---|---|
+| 1 | PlatformDown failed | Fresh CodeBuild container has no kubeconfig; `down` never wrote one → `down` now runs `update-kubeconfig` when the cluster is ACTIVE, and skips kubectl steps when it's gone (#3) |
+| 2 | PlatformDown refused | Run 1's DynamoDB lock was never released: `Owner` is a DynamoDB reserved word, and the release error was swallowed → expression attribute name, release failures logged (#4). Verified against real DynamoDB, not just the fake runner |
+| 3 | PlatformDown failed | NAT EIP release raced EC2's own ENI cleanup (`InvalidNetworkInterfaceID.NotFound`); retry would have reused a stale saved plan → classified transient, and every retry now re-plans before applying, 10s/20s backoff (#6) |
+| 4 | PlatformDown failed | PV deletes hung on `external-attacher/ebs-csi-aws-com` finalizers: the parallel teardown removed the EBS CSI driver first → `static_pvs` now ordered after `ebs_csi/addon` (#7). Stuck run recovered by hand: every PV was Retain, volume `available`, no VolumeAttachment |
+| 5 | **down: all 4 stages passed** | VerifyDown: cluster gone, 0 NAT gateways, 0 node-group/Karpenter instances, all 5 persistent volumes present and `available` |
+| 5 | up: PlatformUp + AppsUp passed, VerifyUp failed | (a) VerifyUp listed Nodes, which the read-only role's `AmazonEKSViewPolicy` can't (cluster-scoped); `AmazonEKSAdminViewPolicy` would also expose Secrets → node health from EC2 + all-DaemonSets-ready instead (#9). Retried only the VerifyUp stage: permissions fine. (b) It then caught a real fault: Prometheus OOMKilled at 1Gi replaying its WAL from the persistent volume → eks-prod#26 (1Gi/2Gi) |
+| 6 | **up: all 4 stages passed** | Re-run on the live cluster, idempotent: 51 steps, only 2 in-place changes (the Prometheus fix, plus the node group's known perpetual launch-template diff). VerifyUp: ACTIVE, running node, 5/5 PVCs re-bound via `ebs-static`, every Deployment/StatefulSet/DaemonSet ready; Prometheus 0 restarts at 2Gi |
 
-Known tooling gap, not yet fixed: `cmd/eks-lifecycle/status.go` shares the exact same
-`ObjectExists`-based heuristic that `resume.go` had — see the bug writeup above.
+The failure-alert path was proven by run 1: the EventBridge rule fired and SNS published
+(no subscriber yet - see Next steps).
 
-## Next major goal: nightly full teardown/rebuild to save cost
+## Known issues and gaps
 
-Not started — explicitly deferred until the project reaches this point in its own evolution,
-not a current blocker for anything. **The real decision record lives in `ADR.md`** ("Up/down
-semantics and retained resources", 2026-11-27 update, plus a matching entry under
-"Unresolved / open decisions") — this is a durable architectural decision, not a status
-note, so it belongs there, not duplicated here. Short version: Mode 2 (the existing default
-`down`) was reconfirmed as the right choice; the real open gap is that Redpanda's PVC
-(added to this architecture after the ADR was originally written) doesn't survive it today,
-and the chosen fix is a standalone, `Retain`-policy EBS volume — not yet designed or built.
+- **No alert subscriber yet.** Failures publish to SNS topic `eks-lifecycle-pipeline-alerts`,
+  but nobody is subscribed (emails are never committed). See `infra/README.md`.
+- **Schedules are disabled** on purpose - enabling unattended daily teardown is a deliberate
+  decision (`schedules_enabled` in `infra/live/us-east-1/pipelines`).
+- **Apps stages are placeholders** until Flux and the app charts exist.
+- `resume` does not get the `down` kubeconfig preparation; pipelines don't use `resume`, so
+  this only matters for manual runs on a machine without a kubeconfig.
+- `status.go` still uses the `ObjectExists` heuristic that `resume.go` once had (see the bug
+  write-up above).
+- Dependabot PRs for the policy-generated workflows' Actions versions are open; those pins are
+  owned by `hegarty/github_policy-as-code`, so bump them there rather than ad hoc.
+- `hegarty/github_policy-as-code` doesn't manage private vulnerability reporting; it was
+  enabled on this repo by hand so `SECURITY.md`'s reporting instructions are accurate.
 
-**Also worth knowing going in**: `eks-lifecycle down` has never been run for real against
-live infra this entire project — only `up`/`resume`/`plan`. Whenever this work starts, that
-will be its first genuine real-world exercise, same "don't assume, verify" discipline as
-everywhere else in this project's history so far.
+## Next steps
 
-## Next concrete steps
-
-1. `./eks-lifecycle resume --repo ~/projects/hegarty/eks-prod --yes` — the cluster is fully
-   healthy now (see above); this should continue cleanly through
-   `access_entries/karpenter_node` and beyond. Verify the first couple of units it picks up
-   regardless, same discipline as everywhere else this session.
-2. Decide whether to fix `status.go`'s identical `ObjectExists` gap now or defer it.
-3. Commit the uncommitted work in this repo (`resume.go`, `resume_test.go`) and in
-   `eks-prod`/`hegarty/terraform` (see `eks-prod/SESSION.md` for the full list) — nothing
-   from this entire session has been committed anywhere yet.
-4. Once things are stable, consider actually pushing this repo to GitHub — it's been
-   real-world validated now, not just locally built against read-only checks.
-5. Whenever `shop_ingestor`/`shop_analytics`/`shop_notifier` gain real Helm
-   charts/manifests: fill in their `deploy`/`readiness`/`teardown` in `lifecycle.yaml` and
-   flip `status` to `ready`.
-6. The nightly-teardown goal above, whenever the project is ready for it — not urgent, but
-   don't lose the design intent in the meantime.
+1. Subscribe an email (or chat webhook) to the alerts topic.
+2. Decide the schedule (defaults: up weekdays 11:00 UTC, down weekdays 00:00 UTC) and set
+   `schedules_enabled = true`.
+3. GitOps: install Flux as a platform add-on in `eks-prod`, turn `infra/runner/scripts/apps.sh`
+   into the real wait/verify (up) and suspend/prune (down) stages, then remove the unused
+   application-step code from the engine.
+4. Delete the pre-automation safety EBS snapshots (tag
+   `purpose=eks-lifecycle-pre-automation-safety`) after a few more clean cycles.
 
 ## Safe commands for continuing
 
-Read-only, safe to run anytime:
+Read-only, safe anytime:
 
 ```bash
-cd ~/projects/hegarty/eks-lifecycle
 make ci
-./eks-lifecycle doctor
-./eks-lifecycle graph
-./eks-lifecycle graph --down
-./eks-lifecycle status   # still trusts the same stale ObjectExists signal - see above
+./eks-lifecycle graph --repo ../eks-prod
+./eks-lifecycle graph --down --repo ../eks-prod
+aws codepipeline get-pipeline-state --name eks-lifecycle-up
 ```
 
-`plan up`/`plan down` are also non-mutating (they only write local `.tfplan` files).
-**`up`/`down`/`resume` actually mutate infrastructure** — this is no longer a hypothetical
-caveat, they have genuinely been applying real changes to account `868150784168` this
-session. Don't run any of them without the user's explicit go-ahead, and given the resume
-bug's history, don't assume a clean exit code means everything downstream actually
-converged — spot-check with `kubectl`/`aws` directly, the same discipline used throughout
-this session.
+**Mutating** - only with the owner's go-ahead: `up`, `down`, `resume`, `unlock --force`,
+starting either pipeline, and any `terragrunt apply` under `infra/`. A clean exit code isn't
+proof: VerifyUp/VerifyDown (or the equivalent `kubectl`/`aws` checks) are.
+
+After a change merges to `main`, rebuild the runner image or the pipelines keep running the
+old binary: `aws codebuild start-build --project-name eks-lifecycle-runner-image`.
