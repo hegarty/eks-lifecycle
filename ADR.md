@@ -303,6 +303,23 @@ placeholder) → Platform down → Verify. Key choices:
 CodePipeline V2 was chosen over Step Functions: every stage is one linear CodeBuild run, and
 the stage view is worth more here than Step Functions' richer branching.
 
+**What the first pipeline runs taught** (2026-11-29/30; the run-by-run log is in
+`SESSION.md`). Each of these held on a laptop by accident and failed in a clean runner:
+
+- **Assume nothing about the runner's environment.** A fresh container has no kubeconfig, so
+  every command that needs cluster access must establish it itself (`down` now does, as `up`
+  already did via its readiness hook).
+- **Test the lock against the real backend.** `Owner` is a DynamoDB reserved word; the fake
+  command runner couldn't catch that, and a release failure discarded by `defer` turned it
+  into "every later run is blocked". Release failures are now logged, and lock changes need a
+  live acquire/release check.
+- **A retry must re-plan.** After a partial apply, the saved plan is stale and Terraform
+  refuses it; retrying the same plan file can never succeed. AWS eventual consistency (for
+  example, releasing a NAT EIP right after its ENI disappears) needs seconds of backoff.
+- **Teardown ordering includes controllers that own finalizers.** The EBS CSI driver must
+  outlive the PVs it put `external-attacher` finalizers on. Any new add-on that puts
+  finalizers on objects another unit owns needs the same reverse edge.
+
 ## Readiness and cleanup requirements
 
 Bounded polling (`internal/…`'s `pollUntil` in `cmd/eks-lifecycle/readiness.go`), never a
