@@ -128,9 +128,18 @@ infra:
     - path: us-east-1/eks/addons/karpenter_crds
       tier: disposable
       extra_depends_on: [us-east-1/eks/access_entries/users, us-east-1/eks/access_entries/automation]
+    # static_pvs after the EBS CSI driver: the driver's attacher puts its
+    # finalizer (external-attacher/ebs-csi-aws-com) on these PVs and is the
+    # only thing that removes it. Reversed, this makes `down` delete the PVs
+    # while the driver is still running; without it a parallel teardown
+    # removed the driver first and the PV deletes hung on orphaned
+    # finalizers (first full pipeline run, 2026-11-30).
     - path: us-east-1/eks/storage/static_pvs
       tier: disposable
-      extra_depends_on: [us-east-1/eks/access_entries/users, us-east-1/eks/access_entries/automation]
+      extra_depends_on:
+        - us-east-1/eks/access_entries/users
+        - us-east-1/eks/access_entries/automation
+        - us-east-1/eks/addons/ebs_csi/addon
     - path: us-east-1/eks/addons/observability_namespace
       tier: disposable
       extra_depends_on: [us-east-1/eks/access_entries/users, us-east-1/eks/access_entries/automation]
