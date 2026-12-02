@@ -75,6 +75,25 @@ infra:
       retain: true
       retain_reason: "holds pushed container images (last 10 tagged); not reproducible by re-applying Terraform"
 
+    # Daily Shopify backups (shop_backup, shop_docs ADR-0015): a Lambda outside
+    # the VPC whose whole point is to keep running while the cluster is down.
+    - path: us-east-1/workloads/commerce-intel/s3/shop_backups
+      tier: foundation
+      retain: true
+      retain_reason: "the daily Shopify product/inventory snapshots, under Object Lock (365-day governance retention) — the bucket can't be emptied, and the backups are the point"
+    - path: us-east-1/workloads/commerce-intel/s3/lambda_artifacts
+      tier: foundation
+      retain: true
+      retain_reason: "Lambda deployment zips (immutable per commit); the retained shop_backup function's code is pinned to one of them"
+    - path: us-east-1/workloads/commerce-intel/secrets/shopify_devmoto_backup
+      tier: foundation
+      retain: true
+      retain_reason: "holds the DevMoto-BackUps Shopify app client ID/secret, populated out-of-band"
+    - path: us-east-1/workloads/commerce-intel/shop_backup/devmoto
+      tier: foundation
+      retain: true
+      retain_reason: "the daily backup Lambda, schedule and alarms; independent of EKS and the VPC by design, so backups continue while the cluster is torn down"
+
     - path: us-east-1/workloads/commerce-intel/budgets
       tier: foundation
       retain: true
