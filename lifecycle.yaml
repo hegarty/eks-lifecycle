@@ -94,6 +94,22 @@ infra:
       retain: true
       retain_reason: "the daily backup Lambda, schedule and alarms; independent of EKS and the VPC by design, so backups continue while the cluster is torn down"
 
+    # Product Portfolio (shop_product_portfolio; shop_docs ADR-0017). Its
+    # Pod Identity role is ephemeral like the other services'; these hold
+    # state that re-applying Terraform cannot recreate.
+    - path: us-east-1/workloads/commerce-intel/ecr/shop-product-portfolio
+      tier: foundation
+      retain: true
+      retain_reason: "holds pushed container images (last 10 tagged); not reproducible by re-applying Terraform"
+    - path: us-east-1/workloads/commerce-intel/secrets/shopify_devmoto_portfolio
+      tier: foundation
+      retain: true
+      retain_reason: "holds the DevMoto-ProductPortfolio (read-only) Shopify app client ID/secret, populated out-of-band"
+    - path: us-east-1/workloads/commerce-intel/secrets/product_portfolio_operators
+      tier: foundation
+      retain: true
+      retain_reason: "holds Product Portfolio operator password hashes and the session key, populated out-of-band"
+
     - path: us-east-1/workloads/commerce-intel/budgets
       tier: foundation
       retain: true
