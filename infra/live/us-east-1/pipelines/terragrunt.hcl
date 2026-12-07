@@ -1,6 +1,6 @@
 locals {
   module_path    = "eks_lifecycle/pipelines"
-  module_version = "v1.0.0"
+  module_version = "v1.1.0"
 }
 
 include "root" {
@@ -26,4 +26,12 @@ inputs = {
   runner_repository_url  = dependency.runner_image.outputs.repository_url
 
   schedules_enabled = false
+
+  # Retained data buckets (tier: foundation in lifecycle.yaml): the platform
+  # role may never delete their objects. Keep in step with lifecycle.yaml.
+  protected_bucket_names = [
+    "commerce-intel-raw-archive-868150784168",
+    "commerce-intel-shop-backups-868150784168",
+    "commerce-intel-lambda-artifacts-868150784168",
+  ]
 }

@@ -320,6 +320,30 @@ the stage view is worth more here than Step Functions' richer branching.
   outlive the PVs it put `external-attacher` finalizers on. Any new add-on that puts
   finalizers on objects another unit owns needs the same reverse edge.
 
+**Update, 2026-12-07: the runner image is rebuilt at the start of every run.** On 2026-12-06
+an `eks-lifecycle-down` run used a runner image built on 2026-12-03 (rebuilding was a manual
+step after merging). Its baked-in `lifecycle.yaml` predated the retain entries for two new
+Secrets Manager units, so `down` treated them as disposable and tried to destroy them. The
+platform role's `secretsmanager:DeleteSecret` deny refused both calls (CloudTrail shows only
+the two denied attempts; both secrets are intact). The other units retained since that image
+(`account/github_oidc`, `ecr/shop-product-portfolio`) had never been applied, so there was
+nothing to destroy.
+
+Decision: a **BuildRunner** stage now runs first in both pipelines (`hegarty/terraform`
+`eks_lifecycle/pipelines` v1.1.0). It builds the image from this repo's `main` and pushes
+`:latest`, which every later stage pulls, so a run can no longer use stale orchestration code
+or config. It has its own role, which can only push to the runner repository. Rejected
+alternatives: rebuilding on merge from GitHub Actions (more moving parts, and it adds a
+trust path from GitHub into the account), and a drift check that fails the run (it detects
+the problem but still needs a person to fix it). The cost is about 3-5 minutes per run.
+
+The guardrails also tightened. The platform role can no longer delete OIDC or SAML providers,
+or change their client IDs. It also cannot delete objects in, or change lifecycle/versioning
+on, the retained data buckets listed in `protected_bucket_names`; before, it could not delete
+those buckets but could still have emptied them. Lesson: **the guardrails are the backstop for
+config drift, so every retained resource type needs a matching deny**, not just the ones that
+exist on day one.
+
 ## Readiness and cleanup requirements
 
 Bounded polling (`internal/…`'s `pollUntil` in `cmd/eks-lifecycle/readiness.go`), never a
