@@ -3,13 +3,14 @@
 Terragrunt/Terraform for running `eks-lifecycle` unattended in AWS CodePipeline + CodeBuild.
 
 ```
-eks-lifecycle-up:    Source (runner image) → PlatformUp → AppsUp* → VerifyUp
-eks-lifecycle-down:  Source (runner image) → AppsDown* → PlatformDown → VerifyDown
+eks-lifecycle-up:    Source → BuildRunner → PlatformUp → AppsUp* → VerifyUp
+eks-lifecycle-down:  Source → BuildRunner → AppsDown* → PlatformDown → VerifyDown
                                                          * placeholder until the apps exist (GitOps/Flux)
 ```
 
 | Stage | Runs | Role |
 |---|---|---|
+| BuildRunner | rebuilds the runner image from this repo's `main` and pushes `:latest`, so every run uses current code and `lifecycle.yaml` | `eks-lifecycle-runner-build` (push to the runner repository only) |
 | PlatformUp / PlatformDown | `eks-lifecycle up --yes` / `down --non-interactive` against a fresh clone of `hegarty/eks-prod@main` | `eks-lifecycle-platform` (admin with deny guardrails) |
 | AppsUp / AppsDown | `scripts/apps.sh` (placeholder; see the script for what it will do with Flux) | `eks-lifecycle-readonly` |
 | VerifyUp | cluster ACTIVE, nodes Ready, every PVC Bound, the 5 persistent volumes re-bound via `ebs-static`, all workloads ready | `eks-lifecycle-readonly` |
@@ -47,7 +48,7 @@ discovers or destroys them, so the pipelines always outlive the cluster they man
 ```bash
 cd infra/live/us-east-1
 terragrunt run --all apply          # or apply runner_image, then pipelines
-aws codebuild start-build --project-name eks-lifecycle-runner-image   # build the first image
+aws codebuild start-build --project-name eks-lifecycle-runner-image   # first image (later runs rebuild it themselves)
 ```
 
 Then give the pipeline roles cluster access. These units live in `hegarty/eks-prod`
@@ -61,8 +62,8 @@ recreated by every `up`.
 aws codepipeline start-pipeline-execution --name eks-lifecycle-down
 aws codepipeline start-pipeline-execution --name eks-lifecycle-up
 
-# After merging a change to this repo: rebuild the runner image the pipelines use
-aws codebuild start-build --project-name eks-lifecycle-runner-image
+# The runner image is rebuilt from main by each run's BuildRunner stage - no manual step.
+# (For a laptop/one-off rebuild: aws codebuild start-build --project-name eks-lifecycle-runner-image)
 
 # Turn on the daily schedule (times are UTC; see hegarty/terraform eks_lifecycle/pipelines/variables.tf)
 #   live/us-east-1/pipelines/terragrunt.hcl: schedules_enabled = true, then apply

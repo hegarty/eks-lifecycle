@@ -26,7 +26,7 @@ execute must come only from reviewed, protected sources:
 
 | Input | Source | Protection |
 |---|---|---|
-| Runner image (`eks-lifecycle` binary, tools, scripts) | this repo's `main`, built by `eks-lifecycle-runner-image` | Branch ruleset: PRs, signed commits, required TruffleHog + CI. Every downloaded tool is SHA-256-pinned. |
+| Runner image (`eks-lifecycle` binary, tools, scripts, `lifecycle.yaml`) | this repo's `main`, rebuilt by each run's BuildRunner stage | Branch ruleset: PRs, signed commits, required TruffleHog + CI. Every downloaded tool is SHA-256-pinned. |
 | Infrastructure definitions | `hegarty/eks-prod` `main` | Same rulesets (managed by `hegarty/github_policy-as-code`). |
 | Terraform modules (incl. the pipelines' own: `eks_lifecycle/*`) | `hegarty/terraform` tags, pinned in `infra/live` | Same rulesets; tags created by `make release`. |
 | Buildspecs | Inline in `hegarty/terraform` `eks_lifecycle/pipelines`, set by `terraform apply` | Only an AWS admin can change them; the pipelines cannot. |
@@ -41,12 +41,14 @@ Hard rules the design relies on:
 - **The pipelines cannot modify themselves.** The platform role has an explicit-deny guardrail
   against changing any `eks-lifecycle-*` IAM role or policy, CodeBuild project, pipeline,
   schedule rule, the runner image repository and the artifact bucket. It also cannot create IAM
-  users, access keys or identity providers, cannot touch Organizations or SSO, cannot delete the
-  persistent EBS volumes, RDS, buckets, tables, secrets or KMS keys, and cannot act outside its
-  region.
+  users or access keys, cannot create, change or delete identity providers, cannot touch
+  Organizations or SSO, and cannot delete the persistent EBS volumes, RDS, buckets, tables,
+  secrets or KMS keys, or objects in the retained data buckets. It also cannot act outside its
+  region. These denies are the backstop if `lifecycle.yaml` ever fails to retain something.
 - **Least privilege elsewhere.** The apps and verify stages use a read-only role with an explicit
-  minimal policy (not `ReadOnlyAccess`, which can read Terraform state and the secrets in it). The
-  image builder can only push to its own repository.
+  minimal policy (not `ReadOnlyAccess`, which can read Terraform state and the secrets in it). Both
+  image builders (`eks-lifecycle-runner-image`, and each run's BuildRunner stage) can only push
+  to the runner repository, and only ever build this repo's `main`.
 - **No credentials to leak from builds.** GitHub repositories are public and cloned over HTTPS
   without a token; AWS credentials are the CodeBuild roles' own short-lived ones.
 
