@@ -120,6 +120,11 @@ infra:
       retain: true
       retain_reason: "account-wide IAM service-linked roles (AWSServiceRoleForEC2Spot) — exist once per AWS account, not per cluster; deleting them breaks spot for everything in the account until re-created"
 
+    - path: us-east-1/account/github_oidc
+      tier: foundation
+      retain: true
+      retain_reason: "account-wide GitHub Actions OIDC provider (shop_docs ADR-0013); every CI push role's trust policy names its ARN, and the module sets prevent_destroy"
+
     - path: us-east-1/eks/logging/cloudwatch_log_groups
       tier: foundation
       retain: true
