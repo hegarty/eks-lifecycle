@@ -134,10 +134,10 @@ provider — every CI push role trusts its ARN), and for `shop_product_portfolio
 other services'. `graph` confirmed: provider first in `up`, none of these in `down`.
 
 **Two traps hit on 2026-12-06/07:**
-- `lifecycle.yaml` is baked into the runner image. Merging a retain entry changes
-  nothing until the image is rebuilt (`aws codebuild start-build --project-name
-  eks-lifecycle-runner-image`). A `down` on the old image tried to destroy two newly
-  retained secrets; the platform role's guardrail refused the deletes, so nothing was lost.
+- `lifecycle.yaml` is baked into the runner image. A `down` on an image built before two
+  retain entries tried to destroy the newly retained secrets; the platform role's guardrail
+  refused the deletes, so nothing was lost. Fixed by #16: a BuildRunner stage rebuilds the
+  image from `main` at the start of every run, so merged retain entries apply to the next run.
 - Units the platform role is denied by design (identity plane: OIDC/SAML providers, IAM
   users and keys, SSO) fail `up`. `account/github_oidc` is applied once by a human; the
   pipeline then sees "No changes". Possible improvement: mark such units in
