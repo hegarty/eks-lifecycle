@@ -127,6 +127,12 @@ Three new Terragrunt units were added to `eks-prod` this session
 chart/Kubernetes manifests exist yet anywhere for these three. `up` skips them with a
 warning; unchanged from the original assessment.
 
+Retained units added 2026-12-06 (#12, #14): `account/github_oidc` (GitHub Actions OIDC
+provider — every CI push role trusts its ARN), and for `shop_product_portfolio`
+`ecr/shop-product-portfolio`, `secrets/shopify_devmoto_portfolio`,
+`secrets/product_portfolio_operators`. Its Pod Identity role stays disposable like the
+other services'. `graph` confirmed: provider first in `up`, none of these in `down`.
+
 ## Validation performed
 
 - `make ci` (gofmt check, `go vet`, build, full test suite) — green, including the new
