@@ -110,6 +110,11 @@ infra:
       retain: true
       retain_reason: "holds Product Portfolio operator password hashes and the session key, populated out-of-band"
 
+    - path: us-east-1/workloads/commerce-intel/github_push/shop_product_portfolio
+      tier: foundation
+      retain: true
+      retain_reason: "IAM role shop_product_portfolio's CI assumes via GitHub OIDC to push images; CI is independent of the cluster, so it keeps working while the cluster is down"
+
     - path: us-east-1/workloads/commerce-intel/budgets
       tier: foundation
       retain: true

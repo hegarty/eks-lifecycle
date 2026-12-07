@@ -133,6 +133,16 @@ provider — every CI push role trusts its ARN), and for `shop_product_portfolio
 `secrets/product_portfolio_operators`. Its Pod Identity role stays disposable like the
 other services'. `graph` confirmed: provider first in `up`, none of these in `down`.
 
+**Two traps hit on 2026-12-06/07:**
+- `lifecycle.yaml` is baked into the runner image. Merging a retain entry changes
+  nothing until the image is rebuilt (`aws codebuild start-build --project-name
+  eks-lifecycle-runner-image`). A `down` on the old image tried to destroy two newly
+  retained secrets; the platform role's guardrail refused the deletes, so nothing was lost.
+- Units the platform role is denied by design (identity plane: OIDC/SAML providers, IAM
+  users and keys, SSO) fail `up`. `account/github_oidc` is applied once by a human; the
+  pipeline then sees "No changes". Possible improvement: mark such units in
+  `lifecycle.yaml` so `up` verifies they exist instead of trying to create them.
+
 ## Validation performed
 
 - `make ci` (gofmt check, `go vet`, build, full test suite) — green, including the new
