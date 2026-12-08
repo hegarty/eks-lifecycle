@@ -46,7 +46,9 @@ Hard rules the design relies on:
   secrets or KMS keys, or objects in the retained data buckets. It also cannot act outside its
   region. These denies are the backstop if `lifecycle.yaml` ever fails to retain something.
 - **Least privilege elsewhere.** The apps and verify stages use a read-only role with an explicit
-  minimal policy (not `ReadOnlyAccess`, which can read Terraform state and the secrets in it). Both
+  minimal policy (not `ReadOnlyAccess`, which can read Terraform state and the secrets in it);
+  in the cluster it has `AmazonEKSViewPolicy` plus get/list/watch on Flux's kinds only
+  (`eks-prod` `eks/rbac/flux_view`), never Secrets. Both
   image builders (`eks-lifecycle-runner-image`, and each run's BuildRunner stage) can only push
   to the runner repository, and only ever build this repo's `main`.
 - **No credentials to leak from builds.** GitHub repositories are public and cloned over HTTPS

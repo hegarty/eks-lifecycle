@@ -181,13 +181,32 @@ failed stage) repeated. **Result: both pipelines pass end to end, verified.**
 The failure-alert path was proven by run 1: the EventBridge rule fired and SNS published
 (no subscriber yet - see Next steps).
 
+## 2026-12-07: stages wait instead of checking once
+
+- The 22:55 `up` failed VerifyUp: an otel-agent DaemonSet pod was bound to a node Karpenter
+  then removed, so `numberReady < desiredNumberScheduled` for a few minutes. Retrying the
+  stage passed. `verify-up.sh` now re-evaluates the in-cluster checks every 15 s until they
+  all pass or `VERIFY_TIMEOUT_SECONDS` (600) expires; the AWS checks stay one-shot.
+- `apps.sh up` is real: it waits (`APPS_WAIT_TIMEOUT_SECONDS`, 900) until every Flux
+  Kustomization is Ready with `lastAppliedRevision == lastAttemptedRevision` and a current
+  `observedGeneration`, on two consecutive polls (so children the root creates are seen).
+  Verify also checks Kustomizations are Ready, and an unreadable Flux is a failure.
+- The read-only role **could not read Flux objects** (probed as the real role in a one-off
+  `eks-lifecycle-verify-up` build; `kubectl auth can-i --as` gives misleading answers for
+  EKS access policies). Fixed by RBAC in `eks-prod` (`eks/rbac/flux_view`, listed in
+  `lifecycle.yaml` after the API access entries). Merge order: terraform#28 → tags →
+  eks-prod#36 → this.
+- `internal/runnerscripts` tests both scripts against fake `aws`/`kubectl` (8 tests).
+
 ## Known issues and gaps
 
 - **No alert subscriber yet.** Failures publish to SNS topic `eks-lifecycle-pipeline-alerts`,
   but nobody is subscribed (emails are never committed). See `infra/README.md`.
 - **Schedules are disabled** on purpose - enabling unattended daily teardown is a deliberate
   decision (`schedules_enabled` in `infra/live/us-east-1/pipelines`).
-- **Apps stages are placeholders** until Flux and the app charts exist.
+- **Apps `down` is still a placeholder** (suspend Flux, prune, wait for load balancers). It
+  needs write access, which the read-only apps role doesn't have; required before the first
+  app that owns a load balancer. Apps `up` waits for Flux (2026-12-07).
 - `resume` does not get the `down` kubeconfig preparation; pipelines don't use `resume`, so
   this only matters for manual runs on a machine without a kubeconfig.
 - `status.go` still uses the `ObjectExists` heuristic that `resume.go` once had (see the bug
@@ -202,8 +221,8 @@ The failure-alert path was proven by run 1: the EventBridge rule fired and SNS p
 1. Subscribe an email (or chat webhook) to the alerts topic.
 2. Decide the schedule (defaults: up weekdays 11:00 UTC, down weekdays 00:00 UTC) and set
    `schedules_enabled = true`.
-3. GitOps: install Flux as a platform add-on in `eks-prod`, turn `infra/runner/scripts/apps.sh`
-   into the real wait/verify (up) and suspend/prune (down) stages, then remove the unused
+3. GitOps: ~~install Flux~~ (done, `eks-prod` addons/flux); ~~apps `up` waits for Flux~~
+   (2026-12-07). Remaining: apps `down` suspend/prune, then remove the unused
    application-step code from the engine.
 4. Delete the pre-automation safety EBS snapshots (tag
    `purpose=eks-lifecycle-pre-automation-safety`) after a few more clean cycles.

@@ -281,8 +281,11 @@ now (unused) and can be removed once Flux lands. Per-app *AWS* resources (Pod Id
 RDS, S3, ECR, secrets) stay in `eks-prod`.
 
 **Automation: two CodePipelines, deployed from this repository's `infra/`** (Terragrunt units; the modules are `eks_lifecycle/*` in the central `hegarty/terraform` repo, consumed by tag) (see `infra/README.md` and
-`SECURITY.md`). `eks-lifecycle-up` runs Platform up → Apps (wait for Flux to converge;
-placeholder) → Verify. `eks-lifecycle-down` runs Apps (suspend Flux and prune, so load
+`SECURITY.md`). `eks-lifecycle-up` runs Platform up → Apps (wait until every Flux
+Kustomization has applied its fetched revision and is Ready, stable across two polls; fail at
+a deadline) → Verify (in-cluster checks re-evaluated until a deadline rather than once, since
+the cluster is still settling right after `up` — added 2026-12-07 after a one-shot DaemonSet
+check failed while Karpenter removed a node). `eks-lifecycle-down` runs Apps (suspend Flux and prune, so load
 balancers created by app Ingresses/Services are deleted before the VPC routes go;
 placeholder) → Platform down → Verify. Key choices:
 
@@ -298,6 +301,10 @@ placeholder) → Platform down → Verify. Key choices:
 - **The pipelines live outside `eks-prod`**, so `down` can never destroy its own automation.
   The CodeBuild roles get cluster access from `eks-prod`'s `access_entries/automation` (admin)
   and `access_entries/automation_readonly` (view), ordered like `access_entries/users`.
+  `AmazonEKSViewPolicy` covers built-in kinds only, so the read-only role reads Flux's objects
+  through RBAC: its access entry carries group `eks-lifecycle:flux-view`, bound by `eks-prod`
+  `eks/rbac/flux_view` to get/list/watch on Flux's kinds (verified as the real role:
+  Deployments readable, Kustomizations forbidden before this).
 - **Schedules ship disabled.** Turning on unattended daily teardown is a deliberate act.
 
 CodePipeline V2 was chosen over Step Functions: every stage is one linear CodeBuild run, and
