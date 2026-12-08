@@ -188,6 +188,11 @@ infra:
     - path: us-east-1/eks/addons/observability_namespace
       tier: disposable
       extra_depends_on: [us-east-1/eks/access_entries/users, us-east-1/eks/access_entries/automation]
+    # Read on Flux's kinds for the read-only role (apps/verify stages); bound
+    # to the group its access entry (automation_readonly) carries.
+    - path: us-east-1/eks/rbac/flux_view
+      tier: disposable
+      extra_depends_on: [us-east-1/eks/access_entries/users, us-east-1/eks/access_entries/automation]
 
     # Cilium taints every new node (node.cilium.io/agent-not-ready) until its
     # agent runs, so nothing else schedules before it. Every Helm release sets
