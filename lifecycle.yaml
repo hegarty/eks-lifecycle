@@ -115,6 +115,94 @@ infra:
       retain: true
       retain_reason: "IAM role shop_product_portfolio's CI assumes via GitHub OIDC to push images; CI is independent of the cluster, so it keeps working while the cluster is down"
 
+    # --- Identity (shop_docs ADR-0019): retained so a runtime teardown or
+    # rebuild preserves accounts, passkeys, credentials and the public
+    # issuer. The identity DATA itself is in RDS (already retained).
+    - path: us-east-1/workloads/identity/certificate
+      tier: foundation
+      retain: true
+      retain_reason: "ACM certificate for the DevMoto hostnames; its DNS validation CNAMEs are added by hand in the management account's devmoto.us zone, so re-creating it means redoing them"
+    - path: us-east-1/workloads/identity/edge
+      tier: foundation
+      retain: true
+      retain_reason: "public ALB (+ WAF) whose DNS name the hand-added devmoto.us CNAMEs point at - the OIDC issuer and WebAuthn RP ID hostnames must never change with the runtime; deletion_protection=true"
+    - path: us-east-1/workloads/identity/ses
+      tier: foundation
+      retain: true
+      retain_reason: "SES domain identity/DKIM records and the SMTP sender users whose keys back keycloak/<env>/smtp"
+    - path: us-east-1/workloads/identity/ecr/keycloak
+      tier: foundation
+      retain: true
+      retain_reason: "holds pushed Keycloak images (last 10 tagged); not reproducible by re-applying Terraform"
+    - path: us-east-1/workloads/identity/ecr/keycloak_reconciler
+      tier: foundation
+      retain: true
+      retain_reason: "holds pushed reconciler images = realm configuration revisions; not reproducible by re-applying Terraform"
+    - path: us-east-1/workloads/identity/github_push/shop_keycloak
+      tier: foundation
+      retain: true
+      retain_reason: "IAM role shop_keycloak CI assumes to push images; independent of the cluster"
+    - path: us-east-1/workloads/identity/github_verify/shop_keycloak
+      tier: foundation
+      retain: true
+      retain_reason: "IAM role the post-deploy suite assumes in CI to read the staging fixture; independent of the cluster"
+    - path: us-east-1/workloads/identity/secrets/prod/db
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+    - path: us-east-1/workloads/identity/secrets/prod/bootstrap_admin
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+    - path: us-east-1/workloads/identity/secrets/prod/reconciler
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+    - path: us-east-1/workloads/identity/secrets/prod/smtp
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+    - path: us-east-1/workloads/identity/secrets/prod/client_devmoto_app
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+    - path: us-east-1/workloads/identity/secrets/staging/db
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+    - path: us-east-1/workloads/identity/secrets/staging/bootstrap_admin
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+    - path: us-east-1/workloads/identity/secrets/staging/reconciler
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+    - path: us-east-1/workloads/identity/secrets/staging/smtp
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+    - path: us-east-1/workloads/identity/secrets/staging/client_devmoto_app
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+    - path: us-east-1/workloads/identity/secrets/staging/client_devmoto_verify
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+    - path: us-east-1/workloads/identity/secrets/staging/verify_fixture
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+    - path: us-east-1/workloads/identity/secrets/staging/app_db
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+    - path: us-east-1/workloads/identity/secrets/staging/app_session
+      tier: foundation
+      retain: true
+      retain_reason: "identity secret populated out-of-band (not reproducible from Terraform); destroying it breaks Keycloak/app sign-in after the next up"
+
     - path: us-east-1/workloads/commerce-intel/budgets
       tier: foundation
       retain: true
