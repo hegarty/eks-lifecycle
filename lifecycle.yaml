@@ -383,9 +383,23 @@ infra:
     - path: us-east-1/eks/addons/flux_operator
       tier: disposable
       extra_depends_on: [us-east-1/eks/system_node_group, us-east-1/eks/addons/cilium]
+    # Flux applies TargetGroupBinding objects (eks-prod-gitops apps/keycloak,
+    # apps/devmoto-staging), so the controller and its CRDs come first.
+    # Reversed: Flux goes first on down. Nothing it deploys owns an AWS load
+    # balancer - the ALB is Terraform-owned (workloads/identity/edge) - so the
+    # TODO above about orphaned load balancers does not apply to these apps.
     - path: us-east-1/eks/addons/flux
       tier: disposable
-      extra_depends_on: [us-east-1/eks/system_node_group, us-east-1/eks/addons/cilium]
+      extra_depends_on: [us-east-1/eks/system_node_group, us-east-1/eks/addons/cilium, us-east-1/eks/addons/aws_load_balancer_controller/addon]
+
+    # AWS Load Balancer Controller (TargetGroupBinding only; ADR-0019):
+    # Pod Identity credentials, hostNetwork webhooks (like cert-manager).
+    - path: us-east-1/eks/addons/aws_load_balancer_controller/addon
+      tier: disposable
+      extra_depends_on:
+        - us-east-1/eks/system_node_group
+        - us-east-1/eks/addons/cilium
+        - us-east-1/eks/addons/pod_identity_agent
 
   manifests:
     - name: karpenter-crds
