@@ -42,6 +42,16 @@ infra:
       retain: true
       retain_reason: "workloads/commerce-intel/rds sits inside this VPC's subnets; destroying the VPC would force destroying RDS with it"
 
+    - path: us-east-1/networking/internet_gateway
+      tier: foundation
+      retain: true
+      retain_reason: "the retained public ALB (workloads/identity/edge) holds public IPs in this VPC, so the IGW cannot detach (DependencyViolation); an IGW costs nothing"
+
+    - path: us-east-1/networking/routes/public
+      tier: foundation
+      retain: true
+      retain_reason: "without the 0.0.0.0/0 route the retained ALB cannot answer and auth/app hostnames hang instead of returning 404/503; a route costs nothing (NAT stays disposable)"
+
     - path: us-east-1/workloads/commerce-intel/rds
       tier: foundation
       retain: true
