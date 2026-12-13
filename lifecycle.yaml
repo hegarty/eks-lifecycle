@@ -45,12 +45,12 @@ infra:
     - path: us-east-1/networking/internet_gateway
       tier: foundation
       retain: true
-      retain_reason: "the retained public ALB (workloads/identity/edge) holds public IPs in this VPC, so the IGW cannot detach (DependencyViolation); an IGW costs nothing"
+      retain_reason: "costs nothing and keeps the VPC's public path stable; added 2026-12-13 when the ALB was retained (its public IPs blocked detaching the IGW). The ALB is now destroyed before this would be, but keeping it avoids churn"
 
     - path: us-east-1/networking/routes/public
       tier: foundation
       retain: true
-      retain_reason: "without the 0.0.0.0/0 route the retained ALB cannot answer and auth/app hostnames hang instead of returning 404/503; a route costs nothing (NAT stays disposable)"
+      retain_reason: "a route costs nothing and the public subnets keep internet access across rebuilds (NAT stays disposable)"
 
     - path: us-east-1/workloads/commerce-intel/rds
       tier: foundation
@@ -132,10 +132,16 @@ infra:
       tier: foundation
       retain: true
       retain_reason: "ACM certificate for the DevMoto hostnames; its DNS validation CNAMEs are added by hand in the management account's devmoto.us zone, so re-creating it means redoing them"
+    # EPHEMERAL edge (ADR-0019 amendment, 2026-12-13): the public ALB + WAF
+    # are created on `up` and destroyed on `down`, so nothing is paid for
+    # while the cluster is down. identity/dns then points the four DevMoto
+    # hostnames (alias A, management account's devmoto.us zone, through a role
+    # limited to those names) at whichever ALB exists. The hostnames - OIDC
+    # issuer, WebAuthn RP ID - never change; the certificate stays retained.
     - path: us-east-1/workloads/identity/edge
-      tier: foundation
-      retain: true
-      retain_reason: "public ALB (+ WAF) whose DNS name the hand-added devmoto.us CNAMEs point at - the OIDC issuer and WebAuthn RP ID hostnames must never change with the runtime; deletion_protection=true"
+      tier: disposable
+    - path: us-east-1/workloads/identity/dns
+      tier: disposable
     - path: us-east-1/workloads/identity/ses
       tier: foundation
       retain: true
@@ -400,7 +406,14 @@ infra:
     # TODO above about orphaned load balancers does not apply to these apps.
     - path: us-east-1/eks/addons/flux
       tier: disposable
-      extra_depends_on: [us-east-1/eks/system_node_group, us-east-1/eks/addons/cilium, us-east-1/eks/addons/aws_load_balancer_controller/addon]
+      # identity/dns (which depends on identity/edge): the apps' TargetGroupBindings
+      # need the ALB's target groups, and the hostnames should resolve before
+      # Flux reports the apps Ready. Reversed: `down` removes the apps first.
+      extra_depends_on:
+        - us-east-1/eks/system_node_group
+        - us-east-1/eks/addons/cilium
+        - us-east-1/eks/addons/aws_load_balancer_controller/addon
+        - us-east-1/workloads/identity/dns
 
     # AWS Load Balancer Controller (TargetGroupBinding only; ADR-0019):
     # Pod Identity credentials, hostNetwork webhooks (like cert-manager).
