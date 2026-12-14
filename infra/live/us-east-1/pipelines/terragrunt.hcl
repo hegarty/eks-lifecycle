@@ -1,6 +1,6 @@
 locals {
   module_path    = "eks_lifecycle/pipelines"
-  module_version = "v1.1.0"
+  module_version = "v1.2.0"
 }
 
 include "root" {
@@ -26,6 +26,14 @@ inputs = {
   runner_repository_url  = dependency.runner_image.outputs.repository_url
 
   schedules_enabled = false
+
+  # 16 units at once (default 8): with providers served from the runner
+  # image's local mirror, units no longer compete for download bandwidth,
+  # so more of the graph can genuinely run in parallel. LARGE (8 vCPU,
+  # 15 GB) because 16 Terraform processes with the AWS provider loaded can
+  # exceed MEDIUM's 7 GB. Platform builds only; the others stay SMALL.
+  parallelism           = 16
+  platform_compute_type = "BUILD_GENERAL1_LARGE"
 
   # Retained data buckets (tier: foundation in lifecycle.yaml): the platform
   # role may never delete their objects. Keep in step with lifecycle.yaml.
