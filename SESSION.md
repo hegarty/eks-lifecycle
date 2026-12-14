@@ -4,8 +4,10 @@ Read this first if picking up this project cold. Living document — update it a
 milestones and before ending a session. Never store credentials, tokens, sensitive Terraform
 outputs, or raw state here.
 
-**Status as of 2026-11-30**: the full teardown/rebuild cycle is **automated and running in
-AWS CodePipeline**. This repository is public (`hegarty/eks-lifecycle`, protected by
+**Status as of 2026-12-14**: the full teardown/rebuild cycle is **automated and running in
+AWS CodePipeline**; the cluster is currently **down**. The latest changes (DevMoto identity
+units, ephemeral public edge, teardown fixes, provider mirror + parallelism 16) are under
+"2026-12-12/14" below. Status as of 2026-11-30 follows. This repository is public (`hegarty/eks-lifecycle`, protected by
 `hegarty/github_policy-as-code` rulesets); the pipelines are deployed from `infra/` using
 modules from `hegarty/terraform`. Both directions have been validated end to end, first
 from a laptop and then from the pipelines themselves - see "Pipeline validation" below.
@@ -198,6 +200,51 @@ The failure-alert path was proven by run 1: the EventBridge rule fired and SNS p
   eks-prod#36 → this.
 - `internal/runnerscripts` tests both scripts against fake `aws`/`kubectl` (8 tests).
 
+## 2026-12-12/14: DevMoto identity, ephemeral edge, teardown fixes, speed-up
+
+**lifecycle.yaml / ordering**
+- #19: identity units retained: certificate, SES, ECR repos, GitHub OIDC roles, secret
+  shells (shop_docs ADR-0019). #20: Flux after the AWS Load Balancer Controller, the
+  controller after the system node group, Cilium and the Pod Identity agent.
+- #21: the VPC's internet gateway and public route are retained (free). The first `down`
+  with a retained ALB failed: the ALB's public IPs blocked detaching the IGW, and the
+  public route was already gone, so the hostnames hung.
+- #22: **ephemeral edge.** `workloads/identity/edge` (ALB + WAF) is disposable again, and
+  the new `workloads/identity/dns` writes the four DevMoto hostnames as alias A records in
+  the management account's zone through role `eks-prod-devmoto-edge-records` (landingzone;
+  limited by Route 53 condition keys to exactly those names, A/AAAA). Flux depends on
+  `identity/dns`. The first `down` (2026-12-14) removed records + ALB + WAF with the
+  platform role assuming that role cross-account.
+
+**`down` incidents on 2026-12-13/14 and their fixes**
+1. **Hung until the build timeout (45 min) with no error in the log.**
+   `manifest:karpenter-crds` (`kubectl delete` on the NodePool) waited for Karpenter to
+   drain its last node; Keycloak's PDBs (`minAvailable: 1`) blocked it, because the evicted
+   replica had nowhere to go once the NodePool was gone. Unblocked by hand (deleted the two
+   PDBs). Fix: eks-prod#42, NodePool `terminationGracePeriod: 10m`.
+2. **Next run: exit 3, lock held.** The killed build never released the DynamoDB lock.
+   Released with `eks-lifecycle unlock --force` after confirming no build was running.
+3. **NAT EIP release failed** (`InvalidNetworkInterfaceID.NotFound`): AWS eventual
+   consistency after deleting the NAT gateway; the 3 retries came within a minute.
+4. **Re-run after the cluster was gone failed** at the Karpenter post-step, waiting 5 min
+   via kubectl for LoadBalancer Services. Fix: #24 (that wait runs only when the cluster is
+   reachable; the EC2 check always). Teardown finished with a local destroy of
+   `networking/nat` (only the EIP left); the next pipeline `down` passed.
+
+**Speed-up (2026-12-14)**
+- Baseline `up`: 38 min wall clock (BuildRunner 1.5, PlatformUp 30, AppsUp 1, VerifyUp 5).
+  Critical path: EKS control plane 13 min, system node group 4.5. But the AWS provider was
+  installed **92 times** (~85 s each), about 2 of the ~2.4 hours of combined unit time.
+- #25: the runner image mirrors the exact provider versions eks-prod resolves (aws 5.100.0
+  and 6.75.0, helm 2.17.0, kubernetes 2.38.0, random 3.9.1); `/etc/terraformrc`
+  (`TF_CLI_CONFIG_FILE`) serves those four only from `/opt/terraform/providers`. Tested
+  offline in a linux/amd64 build: init ~4 s. **Bump:** a unit needing another version fails
+  `terraform init`; add it to the Dockerfile ARGs.
+- #26 + terraform `eks_lifecycle/pipelines/v1.2.0`: `parallelism = 16`, platform builds on
+  `BUILD_GENERAL1_LARGE` (8 vCPU / 15 GB). Applied with the owner's SSO role (the platform
+  role may not change its own pipelines); `main` plans clean.
+- Not measured yet: the first `up` with both. Expected roughly 20–25 min.
+
 ## Known issues and gaps
 
 - **No alert subscriber yet.** Failures publish to SNS topic `eks-lifecycle-pipeline-alerts`,
@@ -205,8 +252,20 @@ The failure-alert path was proven by run 1: the EventBridge rule fired and SNS p
 - **Schedules are disabled** on purpose - enabling unattended daily teardown is a deliberate
   decision (`schedules_enabled` in `infra/live/us-east-1/pipelines`).
 - **Apps `down` is still a placeholder** (suspend Flux, prune, wait for load balancers). It
-  needs write access, which the read-only apps role doesn't have; required before the first
-  app that owns a load balancer. Apps `up` waits for Flux (2026-12-07).
+  needs write access, which the read-only apps role doesn't have. Apps `up` waits for Flux
+  (2026-12-07). Consequence seen 2026-12-13: apps (Keycloak with PDBs) are still running
+  when PlatformDown deletes Karpenter; now bounded by the NodePool's 10-minute
+  `terminationGracePeriod`, but prune-first is still the right fix.
+- **`status` reads the file lock, not the configured DynamoDB lock** (`status.go` calls
+  `lock.Peek(lockPath(cfg))`), so it can say "not held" while a pipeline holds the real
+  lock (2026-12-14). `unlock --force` does use the DynamoDB lock.
+- **A killed build leaves the DynamoDB lock held** until `stale_after` (3h) or a manual
+  `unlock --force`.
+- **Platform builds ran with a 45-minute timeout** although the CodeBuild projects and
+  `platform_timeout_minutes` say 120 and the pipeline action doesn't override it (seen on
+  `up` 2026-12-13 and the timed-out `down`). Cause not found yet.
+- **The runner image is rebuilt on every pipeline run** (BuildRunner, ~1.5 min, a bit more
+  with the provider mirror), even when eks-lifecycle `main` hasn't changed.
 - `resume` does not get the `down` kubeconfig preparation; pipelines don't use `resume`, so
   this only matters for manual runs on a machine without a kubeconfig.
 - `status.go` still uses the `ObjectExists` heuristic that `resume.go` once had (see the bug
@@ -218,6 +277,9 @@ The failure-alert path was proven by run 1: the EventBridge rule fired and SNS p
 
 ## Next steps
 
+0. Measure the first `up` with the provider mirror and parallelism 16 (same breakdown as
+   2026-12-14: stage times, slowest units, provider installs).
+
 1. Subscribe an email (or chat webhook) to the alerts topic.
 2. Decide the schedule (defaults: up weekdays 11:00 UTC, down weekdays 00:00 UTC) and set
    `schedules_enabled = true`.
@@ -226,6 +288,11 @@ The failure-alert path was proven by run 1: the EventBridge rule fired and SNS p
    application-step code from the engine.
 4. Delete the pre-automation safety EBS snapshots (tag
    `purpose=eks-lifecycle-pre-automation-safety`) after a few more clean cycles.
+5. Make `status` read the configured lock backend; find the 45-minute build timeout.
+6. Further speed-ups considered, not done: skip the runner rebuild when `main` is
+   unchanged; a faster `down` that forgets in-cluster-only units instead of uninstalling
+   them (keeping Karpenter EC2, PVC release and DNS cleanup); fold VerifyUp into
+   PlatformUp.
 
 ## Safe commands for continuing
 
