@@ -2,7 +2,8 @@
 
 ## Status
 
-**Accepted** (2026-10-11). The repo-location decision (separate repo vs. living inside
+**Accepted** (2026-10-11), with dated updates since (latest 2026-12-14: ephemeral edge,
+teardown bounds, provider mirror). The repo-location decision (separate repo vs. living inside
 `eks-prod`) was revisited mid-review and changed from the original brief's assumption; that
 change is captured below, not hidden.
 
@@ -245,6 +246,20 @@ cents/GB-month idle) and avoids the cold-start/resync cost a snapshot restore wo
 each morning, which matters given the goal is a *faster* rebuild, not only a cheaper one.
 See `eks-prod/SESSION.md` for the live infrastructure context this was found against.
 
+**Update, 2026-12-12/14: the DevMoto edge, retained identity, and what follows the cluster.**
+DevMoto identity (shop_docs ADR-0019) added units that must survive `down` and are
+retained: the ACM certificate, SES identity, ECR repositories, GitHub OIDC roles and
+Secrets Manager shells. The VPC's internet gateway and public route are retained too (free;
+first needed while the ALB was retained). The public ALB + WAF were first retained, then
+made **disposable** at the owner's request (no idle ALB cost): `workloads/identity/edge` is
+created on `up` and destroyed on `down`, and `workloads/identity/dns` points the four
+DevMoto hostnames at whichever ALB exists. Those records live in the **management
+account's** zone; the unit writes them through a role there that Route 53's
+`ChangeResourceRecordSets` condition keys limit to exactly those four names (A/AAAA). The
+platform role's reach into the management account is therefore four hostnames. Flux
+depends on `identity/dns`, so on `up` the target groups and hostnames exist before the
+apps' TargetGroupBindings; on `down` the apps go first.
+
 ## Application deployment ownership
 
 No GitOps controller (Argo CD/Flux) exists in this repo today — Terragrunt/Helm is the only
@@ -370,6 +385,13 @@ fixed sleep, gates:
   to reach zero, **before** destroying the Karpenter IAM/SQS unit or the cluster itself —
   otherwise an EC2 instance or an NLB could be orphaned outside both Karpenter's and
   Terraform's control.
+- **Update, 2026-12-14: teardown is bounded.** A PodDisruptionBudget that can never be
+  satisfied (Keycloak, `minAvailable: 1`, once the NodePool is being deleted) made the
+  Karpenter manifest delete wait until the build timed out. The NodePool now sets
+  `terminationGracePeriod: 10m` (eks-prod), so a drain ends within 10 minutes; voluntary
+  consolidation still respects PDBs. And when the cluster is already gone (a re-run of an
+  interrupted `down`), the post-step skips the kubectl LoadBalancer-Service wait, which can
+  only time out, and keeps the EC2-termination check.
 - **Application data**: never deleted by default. Each app's `retention` note in
   `lifecycle.yaml` records what it owns (or doesn't) — all three real apps are stateless;
   their durable state lives in RDS/S3, independent of the pod's lifecycle.
@@ -436,6 +458,20 @@ Evaluated directly against Lambda's constraints:
 `internal/runx`/`terragrunt`/`k8s`/`awscli` — those are wired in by `cmd/eks-lifecycle` via
 interfaces — specifically so it's the part of this program a future non-laptop runner would
 reuse unchanged.
+
+**Update, 2026-12-14: runner performance.** Measured on the CodeBuild runner: one `up`
+took 38 minutes, PlatformUp 30, of which the EKS control plane (13 min) is AWS's own
+floor. Most of the rest was each Terragrunt unit downloading the same providers: the AWS
+provider was installed 92 times at ~85 s each. Decision: the runner image carries a
+**read-only provider mirror** of the exact versions eks-prod resolves, built and
+signature-verified at image build time, with a CLI config that serves those providers only
+from it (any other provider still comes from the registry). A read-only mirror was chosen
+over a shared `TF_PLUGIN_CACHE_DIR` because parallel `terraform init` runs race on a
+writable cache. A version the mirror lacks fails `init` loudly; the fix is to add it.
+With downloads gone, parallelism rose from 8 to 16, on LARGE builds (8 vCPU, 15 GB) so 16
+Terraform processes with the AWS provider loaded fit in memory. Rejected: keeping the EKS
+control plane up to skip its 13 minutes (about $73 a month, against the goal of paying
+nothing while down).
 
 ## Alternatives considered
 
