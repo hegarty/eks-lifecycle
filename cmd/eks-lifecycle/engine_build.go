@@ -25,7 +25,7 @@ func buildEngine(cfg *config.Config, g *tgraph.Graph, appList []apps.App, runner
 		Retry:           orchestrator.DefaultRetryPolicy(),
 		Logger:          logger,
 		PostApplyHooks:  buildPostApplyHooks(cfg, runner, profile),
-		PostDeleteHooks: buildPostDeleteHooks(cfg, runner, profile),
+		PostDeleteHooks: buildPostDeleteHooks(cfg, runner, profile, true), // down.go drops the kubectl part if the cluster is gone
 		PreDeleteHooks:  buildPreDeleteHooks(cfg, runner),
 		Parallelism:     engineParallelism,
 		Environment:     cfg.Infra.AWS.AccountName,

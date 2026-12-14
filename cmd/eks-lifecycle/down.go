@@ -82,6 +82,10 @@ func cmdDown(ctx context.Context, args []string) (int, error) {
 			c.logger().Warn("cluster is not ACTIVE (absent or deleting): skipping kubectl-based teardown steps; the Karpenter EC2 termination check still runs", "cluster", cfg.Infra.ClusterName)
 			eng.PreDeleteHooks = nil
 			eng.Manifests = skipManifestDeletes{inner: eng.Manifests}
+			// The Karpenter post-step's LoadBalancer-Service wait needs kubectl:
+			// with no cluster it can only time out (a re-run of an interrupted
+			// down failed exactly so, 2026-12-14). Keep its EC2 check.
+			eng.PostDeleteHooks = buildPostDeleteHooks(cfg, runner, c.profile, false)
 		}
 	}
 
@@ -139,14 +143,19 @@ func buildPreDeleteHooks(cfg *config.Config, runner runx.Runner) map[string]func
 	return hooks
 }
 
-func buildPostDeleteHooks(cfg *config.Config, runner runx.Runner, profile string) map[string]func(context.Context) error {
+// buildPostDeleteHooks: after the Karpenter manifest is deleted, wait for
+// LoadBalancer Services to go (kubectl; only when clusterReachable) and for
+// Karpenter's EC2 instances to terminate (AWS API; always).
+func buildPostDeleteHooks(cfg *config.Config, runner runx.Runner, profile string, clusterReachable bool) map[string]func(context.Context) error {
 	hooks := map[string]func(context.Context) error{}
 	if cfg.Infra.KarpenterManifest == "" {
 		return hooks
 	}
 	hooks[cfg.Infra.KarpenterManifest] = func(ctx context.Context) error {
-		if err := waitLoadBalancersGone(ctx, runner, 5*time.Minute); err != nil {
-			return fmt.Errorf("waiting for LoadBalancer services to finish cleaning up: %w", err)
+		if clusterReachable {
+			if err := waitLoadBalancersGone(ctx, runner, 5*time.Minute); err != nil {
+				return fmt.Errorf("waiting for LoadBalancer services to finish cleaning up: %w", err)
+			}
 		}
 		if cfg.Infra.ClusterName != "" {
 			if err := waitKarpenterNodesTerminated(ctx, runner, profile, cfg.Infra.AWS.Region, cfg.Infra.ClusterName, 10*time.Minute); err != nil {
