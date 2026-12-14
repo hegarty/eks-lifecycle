@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/hegarty/eks-lifecycle/internal/config"
@@ -47,5 +48,33 @@ func TestPrepareClusterAccess_OtherErrorsFailLoudly(t *testing.T) {
 
 	if _, err := prepareClusterAccess(context.Background(), r, downTestConfig(), ""); err == nil {
 		t.Fatal("a credentials failure must not be treated as 'cluster gone'")
+	}
+}
+
+// A re-run of an interrupted down, after the cluster is gone: the Karpenter
+// post-step must not wait on kubectl (it can only time out), but must still
+// confirm no Karpenter EC2 instances remain.
+func TestPostDeleteHooks_NoClusterSkipsKubectl(t *testing.T) {
+	cfg := downTestConfig()
+	cfg.Infra.KarpenterManifest = "manifest:karpenter-crds"
+	r := runx.NewFakeRunner()
+	r.Expect(runx.Expectation{Times: 1, Match: func(c runx.Cmd) bool {
+		return c.Name == "aws" && strings.Contains(strings.Join(c.Args, " "), "describe-instances")
+	}, Result: runx.Result{Stdout: "[]"}})
+
+	hook := buildPostDeleteHooks(cfg, r, "", false)["manifest:karpenter-crds"]
+	if hook == nil {
+		t.Fatal("expected a post-delete hook for the Karpenter manifest")
+	}
+	if err := hook(context.Background()); err != nil {
+		t.Fatalf("hook: %v", err)
+	}
+	for _, c := range r.Calls() {
+		if c.Name == "kubectl" {
+			t.Fatalf("no kubectl call expected without a cluster, got %v", c)
+		}
+	}
+	if len(r.Calls()) != 1 {
+		t.Errorf("expected only the EC2 check, got %d calls", len(r.Calls()))
 	}
 }
