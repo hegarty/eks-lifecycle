@@ -35,6 +35,15 @@ ARG HELM_VERSION=v3.18.5
 ARG HELM_SHA256=9879bf9c471cdecbbee5ee17cf1de1849b0ffd12871ea01f17ede6861d7134f5
 ARG YQ_VERSION=v4.44.3
 ARG YQ_SHA256=a2c097180dd884a8d50c956ee16a9cec070f30a7947cf4ebf87d5f36213e9ed7
+# Terraform providers served from a local mirror baked into this image (see
+# the provider mirror step below). These are the exact versions eks-prod's
+# units resolve today: ~> 5.0 modules get aws 5.100.0, unbounded ones 6.75.0.
+# A unit that needs a version not listed here fails `terraform init` with a
+# clear error - bump the list (and rebuild) rather than widening the mirror.
+ARG TF_PROVIDER_AWS_VERSIONS="5.100.0 6.75.0"
+ARG TF_PROVIDER_HELM_VERSION=2.17.0
+ARG TF_PROVIDER_KUBERNETES_VERSION=2.38.0
+ARG TF_PROVIDER_RANDOM_VERSION=3.9.1
 
 RUN dnf install -y --setopt=install_weak_deps=False \
       awscli-2 bash findutils git gzip jq tar unzip which \
@@ -57,6 +66,26 @@ RUN set -eu; cd /tmp; \
     chmod 0755 /usr/local/bin/terragrunt /usr/local/bin/kubectl /usr/local/bin/yq; \
     rm -f /tmp/terraform.zip /tmp/helm.tgz
 
+# Provider mirror. Without it every Terragrunt unit downloaded the AWS
+# provider again: 92 installs (~85 s each) in one `up`, about two of the
+# ~2.4 hours of combined unit time (2026-12-13). `terraform providers mirror`
+# verifies each package against the registry's signed checksums. The CLI
+# config below serves these providers ONLY from the mirror (no network) and
+# everything else from the registry as before.
+RUN set -eu; mkdir -p /opt/terraform/providers; \
+    for v in ${TF_PROVIDER_AWS_VERSIONS}; do \
+      d=$(mktemp -d); \
+      printf 'terraform {\n  required_providers {\n    aws = { source = "hashicorp/aws", version = "%s" }\n  }\n}\n' "$v" > "$d/main.tf"; \
+      terraform -chdir="$d" providers mirror -platform=linux_amd64 /opt/terraform/providers; \
+      rm -rf "$d"; \
+    done; \
+    d=$(mktemp -d); \
+    printf 'terraform {\n  required_providers {\n    helm = { source = "hashicorp/helm", version = "%s" }\n    kubernetes = { source = "hashicorp/kubernetes", version = "%s" }\n    random = { source = "hashicorp/random", version = "%s" }\n  }\n}\n' \
+      "${TF_PROVIDER_HELM_VERSION}" "${TF_PROVIDER_KUBERNETES_VERSION}" "${TF_PROVIDER_RANDOM_VERSION}" > "$d/main.tf"; \
+    terraform -chdir="$d" providers mirror -platform=linux_amd64 /opt/terraform/providers; \
+    rm -rf "$d"
+COPY infra/runner/terraformrc /etc/terraformrc
+
 # eks-prod and hegarty/terraform are public: fetch them over HTTPS so the
 # runner needs no Git credentials at all. eks-prod's module sources are
 # git::ssh URLs; rewrite them transparently.
@@ -74,5 +103,6 @@ RUN chmod 0755 /opt/eks-lifecycle/scripts/*.sh \
  && eks-lifecycle help 2>/dev/null
 
 ENV EKS_LIFECYCLE_CONFIG=/opt/eks-lifecycle/lifecycle.yaml \
+    TF_CLI_CONFIG_FILE=/etc/terraformrc \
     TF_IN_AUTOMATION=1 \
     TG_NON_INTERACTIVE=true
