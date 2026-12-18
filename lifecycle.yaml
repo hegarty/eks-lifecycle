@@ -119,6 +119,10 @@ infra:
       tier: foundation
       retain: true
       retain_reason: "holds Product Portfolio operator password hashes and the session key, populated out-of-band"
+    - path: us-east-1/workloads/commerce-intel/s3/financial_documents
+      tier: foundation
+      retain: true
+      retain_reason: "supplier invoices/proformas uploaded for cost intelligence (app ADR 0009, shop_docs ADR-0020), under Object Lock (2-year governance retention, owner decision B10) — the bucket can't be emptied, and the documents are financial records"
 
     - path: us-east-1/workloads/commerce-intel/github_push/shop_product_portfolio
       tier: foundation
