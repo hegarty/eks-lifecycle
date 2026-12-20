@@ -20,7 +20,7 @@ jobs:
           fetch-depth: 0
 
       - name: TruffleHog OSS
-        uses: trufflesecurity/trufflehog@a8c32a789beff846704ed9d72a1ae66a17bcac5f
+        uses: trufflesecurity/trufflehog@bb97c3e212902236e5e55e19338664673d94f45a
         with:
           extra_args: --results=verified,unknown
         env:
