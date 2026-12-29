@@ -115,6 +115,13 @@ infra:
       tier: foundation
       retain: true
       retain_reason: "holds the DevMoto-ProductPortfolio (read-only) Shopify app client ID/secret, populated out-of-band"
+    # shop_ingestor's own Shopify app (shop_docs ADR-0021). Every Secrets
+    # Manager unit is also protected by eks-lifecycle itself (never destroyed,
+    # even with --include-retained); this entry documents why.
+    - path: us-east-1/workloads/commerce-intel/secrets/shopify_devmoto_ingestor
+      tier: foundation
+      retain: true
+      retain_reason: "holds the shop_ingestor Shopify app client ID/secret, populated out-of-band (imported 2026-12-28)"
     - path: us-east-1/workloads/commerce-intel/secrets/product_portfolio_operators
       tier: foundation
       retain: true

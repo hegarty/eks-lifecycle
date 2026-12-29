@@ -22,7 +22,7 @@ func cmdDown(ctx context.Context, args []string) (int, error) {
 	fs := flag.NewFlagSet("down", flag.ContinueOnError)
 	addCommonFlags(fs, &c)
 	planDirFlag := fs.String("plan", "", "apply a previously saved teardown plan directory (from `plan down`)")
-	includeRetained := fs.Bool("include-retained", false, "also destroy retained/foundation units (RDS, S3, Secrets, VPC, ECR, budgets) — Terraform-side safeguards like RDS deletion_protection still apply and are never toggled by this tool")
+	includeRetained := fs.Bool("include-retained", false, "also destroy retained/foundation units (RDS, S3, VPC, ECR, budgets) — Terraform-side safeguards like RDS deletion_protection still apply and are never toggled by this tool. Secrets Manager units are never destroyed, even with this flag")
 	nonInteractive := fs.Bool("non-interactive", false, "do not prompt interactively; requires --confirm (the future-automation path)")
 	confirmToken := fs.String("confirm", "", "with --non-interactive, must exactly match lifecycle.yaml's confirmation.destroy_phrase")
 	dryRun := fs.Bool("dry-run", false, "preview only; never destroys anything")

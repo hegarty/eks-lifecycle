@@ -125,6 +125,20 @@ func buildGraph(ctx context.Context, r runx.Runner, cfg *config.Config) (*tgraph
 		}
 	}
 
+	// Every Secrets Manager unit is protected, whether or not lifecycle.yaml
+	// lists it: a newly added secret unit must never be destroyed by a
+	// default down (2026-12-29: one was, and only IAM's explicit deny on
+	// DeleteSecret stopped it).
+	for _, u := range units {
+		if !terragrunt.IsSecretsManagerUnit(filepath.Join(cfg.Infra.RepoPath, u.Path)) {
+			continue
+		}
+		ov := overrides[u.Path]
+		ov.Protected = true
+		ov.ProtectedReason = "Secrets Manager secret: values are populated out of band and are never destroyed by eks-lifecycle"
+		overrides[u.Path] = ov
+	}
+
 	manifests := make([]tgraph.ManifestSpec, 0, len(cfg.Infra.Manifests))
 	for _, m := range cfg.Infra.Manifests {
 		manifests = append(manifests, tgraph.ManifestSpec{

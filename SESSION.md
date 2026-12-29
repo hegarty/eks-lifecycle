@@ -4,6 +4,17 @@ Read this first if picking up this project cold. Living document — update it a
 milestones and before ending a session. Never store credentials, tokens, sensitive Terraform
 outputs, or raw state here.
 
+**Update 2026-12-29 — secrets are never destroyed.** A pipeline `down` failed at
+`workloads/commerce-intel/secrets/shopify_devmoto_ingestor` (added in eks-prod#52 on
+2026-12-28 without a retain entry here). The IAM DeleteSecret deny refused it; the secret is
+intact and still in Terraform state. Fix (`fix/never-destroy-secrets`): every unit using the
+`secrets-manager` module is protected and never in a down order, even with
+`--include-retained` (ADR.md, "Update, 2026-12-29"). Checked against the real eks-prod
+tree: the old binary with the old config queued the unit as disposable; the new binary,
+even with the old config, queues no secret unit in either order (0 of 21). The interrupted
+`down` stopped partway through; re-run it after this merges (BuildRunner rebuilds the image
+from `main`).
+
 **Status as of 2026-12-14**: the full teardown/rebuild cycle is **automated and running in
 AWS CodePipeline**; the cluster is currently **down**. The latest changes (DevMoto identity
 units, ephemeral public edge, teardown fixes, provider mirror + parallelism 16) are under

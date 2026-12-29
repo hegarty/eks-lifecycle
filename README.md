@@ -112,7 +112,8 @@ isn't, `up`/`down` refuse and ask you to re-run `plan`.
 # retains RDS/S3/Secrets/ECR/budgets/VPC.
 ./eks-lifecycle down
 
-# Full teardown including retained foundations (RDS/S3/Secrets/VPC/ECR/budgets) — only
+# Full teardown including retained foundations (RDS/S3/VPC/ECR/budgets; Secrets Manager
+# secrets are never destroyed by this tool, even here) — only
 # after any Terraform-side safeguards (e.g. RDS deletion_protection) are disabled by hand.
 ./eks-lifecycle down --include-retained
 
