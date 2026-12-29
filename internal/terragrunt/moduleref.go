@@ -47,6 +47,15 @@ const SecretsManagerModule = "secrets-manager"
 // A unit whose module can't be read is treated as not a secret; discovery
 // already failed loudly for a missing terragrunt.hcl.
 func IsSecretsManagerUnit(unitDir string) bool {
+	return UsesModule(unitDir, SecretsManagerModule)
+}
+
+// PodIdentityModule is the module every EKS Pod Identity unit uses.
+const PodIdentityModule = "eks/pod_identity"
+
+// UsesModule reports whether the unit in unitDir uses the module at
+// modulePath (false if its terragrunt.hcl can't be read).
+func UsesModule(unitDir, modulePath string) bool {
 	ref, err := ReadModuleRef(unitDir)
-	return err == nil && ref.Path == SecretsManagerModule
+	return err == nil && ref.Path == modulePath
 }

@@ -380,6 +380,27 @@ Rejected: a validation that fails `down` when a secret unit isn't listed (it sti
 teardown halfway and needs a person), and matching on the `secrets/` path (misses
 `eks/persistent/grafana_admin_secret`).
 
+**Same day: `up` repairs what a partial `down` leaves behind.** The next pipeline `up` failed:
+Loki and kube-prometheus-stack timed out (Helm atomic, 10 and 15 minutes), and Keycloak and
+Product Portfolio crash-looped. Both came from the `down` stopping halfway:
+- it had released the Loki and Grafana PVCs (the pre-delete step for `static_pvs`) but
+  stopped before destroying their PVs. The PVs stayed `Released`, still holding the deleted
+  claims' uids, so the reinstalled charts' PVCs could never bind;
+- it had destroyed the Pod Identity associations while the cluster kept running. Pods
+  recreated in that window got no credentials (Pod Identity injects them only at pod
+  creation) and still had none after `up` recreated the associations.
+
+Decision: two post-apply hooks in `up`.
+- After `persistent_volumes_unit`, any `Released` PV matching the persistent selector loses
+  its claimRef `uid`/`resourceVersion`. Name and namespace stay, so only the intended claim
+  can bind, and the volume's data is untouched.
+- After every unit using the `eks/pod_identity` module, controller-owned pods of each
+  associated service account that lack `AWS_CONTAINER_CREDENTIALS_FULL_URI` are deleted, so
+  their controller recreates them with credentials. This step is best effort: it warns
+  instead of failing `up`.
+
+Both steps do nothing after a complete `down`, which destroys the PVs and the cluster.
+
 The guardrails also tightened. The platform role can no longer delete OIDC or SAML providers,
 or change their client IDs. It also cannot delete objects in, or change lifecycle/versioning
 on, the retained data buckets listed in `protected_bucket_names`; before, it could not delete

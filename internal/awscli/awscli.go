@@ -223,3 +223,27 @@ func ManagedResourceCount(ctx context.Context, r runx.Runner, profile, bucket, k
 	}
 	return n, nil
 }
+
+// ServiceAccount is one Kubernetes service account with an EKS Pod Identity
+// association.
+type ServiceAccount struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"serviceAccount"`
+}
+
+// PodIdentityServiceAccounts runs `aws eks list-pod-identity-associations`
+// and returns the service accounts that have one. Read-only.
+func PodIdentityServiceAccounts(ctx context.Context, r runx.Runner, profile, region, clusterName string) ([]ServiceAccount, error) {
+	args := []string{"eks", "list-pod-identity-associations", "--cluster-name", clusterName, "--region", region,
+		"--query", "associations[].{namespace: namespace, serviceAccount: serviceAccount}", "--output", "json"}
+	args = withProfile(args, profile)
+	res, err := r.Run(ctx, runx.Cmd{Name: "aws", Args: args})
+	if err != nil {
+		return nil, fmt.Errorf("aws eks list-pod-identity-associations: %w", err)
+	}
+	var out []ServiceAccount
+	if err := json.Unmarshal([]byte(res.Stdout), &out); err != nil {
+		return nil, fmt.Errorf("parsing list-pod-identity-associations output: %w", err)
+	}
+	return out, nil
+}

@@ -6,13 +6,19 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/hegarty/eks-lifecycle/internal/awscli"
 	"github.com/hegarty/eks-lifecycle/internal/config"
+	"github.com/hegarty/eks-lifecycle/internal/k8s"
 	"github.com/hegarty/eks-lifecycle/internal/orchestrator"
 	"github.com/hegarty/eks-lifecycle/internal/runx"
+	"github.com/hegarty/eks-lifecycle/internal/terragrunt"
+	"github.com/hegarty/eks-lifecycle/internal/tgraph"
 )
 
 func cmdUp(ctx context.Context, args []string) (int, error) {
@@ -89,8 +95,45 @@ func cmdUp(ctx context.Context, args []string) (int, error) {
 	return exitOK, nil
 }
 
-func buildPostApplyHooks(cfg *config.Config, runner runx.Runner, profile string) map[string]func(context.Context) error {
+func buildPostApplyHooks(cfg *config.Config, g *tgraph.Graph, runner runx.Runner, profile string, logger *slog.Logger) map[string]func(context.Context) error {
 	hooks := map[string]func(context.Context) error{}
+	// A partial `down` can release the retained volumes' claims and stop
+	// before destroying their PVs; free them before anything mounts them.
+	if cfg.Infra.PersistentVolumesUnit != "" && cfg.Infra.PersistentVolumeSelector != "" {
+		hooks[cfg.Infra.PersistentVolumesUnit] = func(ctx context.Context) error {
+			freed, err := k8s.FreeReleasedPersistentVolumes(ctx, runner, cfg.Infra.PersistentVolumeSelector)
+			if len(freed) > 0 {
+				logger.Warn("freed released persistent volumes left by an earlier partial down", "pvs", freed)
+			}
+			return err
+		}
+	}
+	// After each Pod Identity unit, replace pods that started while their
+	// association was missing (they never get credentials otherwise).
+	if cfg.Infra.ClusterName != "" && g != nil {
+		restart := func(ctx context.Context) error {
+			sas, err := awscli.PodIdentityServiceAccounts(ctx, runner, profile, cfg.Infra.AWS.Region, cfg.Infra.ClusterName)
+			if err != nil {
+				logger.Warn("could not list pod identity associations; pods without credentials are not restarted", "error", err)
+				return nil
+			}
+			for _, sa := range sas {
+				deleted, err := k8s.RestartPodsMissingPodIdentity(ctx, runner, sa.Namespace, sa.Name)
+				if len(deleted) > 0 {
+					logger.Warn("restarted pods that had no pod identity credentials", "pods", deleted)
+				}
+				if err != nil {
+					logger.Warn("restarting pods without pod identity credentials", "namespace", sa.Namespace, "serviceAccount", sa.Name, "error", err)
+				}
+			}
+			return nil
+		}
+		for _, n := range g.Nodes() {
+			if n.Kind == tgraph.KindUnit && terragrunt.UsesModule(filepath.Join(cfg.Infra.RepoPath, n.ID), terragrunt.PodIdentityModule) {
+				hooks[n.ID] = restart
+			}
+		}
+	}
 	if cfg.Infra.ClusterUnit != "" && cfg.Infra.ClusterName != "" {
 		hooks[cfg.Infra.ClusterUnit] = func(ctx context.Context) error {
 			return waitClusterActive(ctx, runner, profile, cfg.Infra.AWS.Region, cfg.Infra.ClusterName, 20*time.Minute)

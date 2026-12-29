@@ -182,3 +182,114 @@ func ReleasePersistentClaims(ctx context.Context, r runx.Runner, selector string
 	}
 	return nil
 }
+
+// FreeReleasedPersistentVolumes makes every Released PV matching selector
+// bindable again by dropping the dead claim's uid and resourceVersion from
+// its claimRef; the claim's namespace and name stay, so only the intended
+// PVC can bind. A PV is left Released when its PVC was deleted but the PV
+// itself survived - e.g. a `down` that released the claims and then stopped
+// before destroying the PV unit (2026-12-29: Loki and Grafana then hung
+// Pending until Helm's atomic install timed out). The PVs are Retain; the
+// volume and its data are untouched. Returns the PVs it freed.
+func FreeReleasedPersistentVolumes(ctx context.Context, r runx.Runner, selector string) ([]string, error) {
+	res, err := r.Run(ctx, runx.Cmd{Name: "kubectl", Args: []string{"get", "pv", "-l", selector, "-o", "json"}})
+	if err != nil {
+		return nil, fmt.Errorf("kubectl get pv -l %s: %w", selector, err)
+	}
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				ClaimRef *struct {
+					UID string `json:"uid"`
+				} `json:"claimRef"`
+			} `json:"spec"`
+			Status struct {
+				Phase string `json:"phase"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(res.Stdout), &list); err != nil {
+		return nil, fmt.Errorf("parsing kubectl get pv output: %w", err)
+	}
+	var freed []string
+	for _, pv := range list.Items {
+		if pv.Status.Phase != "Released" || pv.Spec.ClaimRef == nil || pv.Spec.ClaimRef.UID == "" {
+			continue
+		}
+		args := []string{"patch", "pv", pv.Metadata.Name, "--type", "merge", "-p", `{"spec":{"claimRef":{"uid":null,"resourceVersion":null}}}`}
+		if _, err := r.Run(ctx, runx.Cmd{Name: "kubectl", Args: args}); err != nil {
+			return freed, fmt.Errorf("freeing PV %s: %w", pv.Metadata.Name, err)
+		}
+		freed = append(freed, pv.Metadata.Name)
+	}
+	return freed, nil
+}
+
+// PodIdentityEnv is the variable EKS Pod Identity injects into every
+// container of a pod whose service account has an association.
+const PodIdentityEnv = "AWS_CONTAINER_CREDENTIALS_FULL_URI"
+
+// RestartPodsMissingPodIdentity deletes controller-owned pods that run as
+// serviceAccount in namespace but have no Pod Identity credentials. Pod
+// Identity injects credentials only when a pod is created, so a pod created
+// while its association was missing (e.g. recreated during a partial
+// `down` that destroyed the association) never gets them and fails reading
+// its secrets until it is replaced. Its controller (Deployment, StatefulSet,
+// Job) recreates it with credentials. Pods without an owner are left alone.
+// Returns the pods it deleted.
+func RestartPodsMissingPodIdentity(ctx context.Context, r runx.Runner, namespace, serviceAccount string) ([]string, error) {
+	res, err := r.Run(ctx, runx.Cmd{Name: "kubectl", Args: []string{"get", "pods", "-n", namespace, "-o", "json"}})
+	if err != nil {
+		return nil, fmt.Errorf("kubectl get pods -n %s: %w", namespace, err)
+	}
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name            string            `json:"name"`
+				OwnerReferences []json.RawMessage `json:"ownerReferences"`
+				DeletionTS      *string           `json:"deletionTimestamp"`
+			} `json:"metadata"`
+			Spec struct {
+				ServiceAccountName string `json:"serviceAccountName"`
+				Containers         []struct {
+					Env []struct {
+						Name string `json:"name"`
+					} `json:"env"`
+				} `json:"containers"`
+			} `json:"spec"`
+			Status struct {
+				Phase string `json:"phase"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(res.Stdout), &list); err != nil {
+		return nil, fmt.Errorf("parsing kubectl get pods output: %w", err)
+	}
+	var deleted []string
+	for _, p := range list.Items {
+		if p.Spec.ServiceAccountName != serviceAccount || len(p.Metadata.OwnerReferences) == 0 || p.Metadata.DeletionTS != nil ||
+			p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" {
+			continue
+		}
+		has := false
+		for _, c := range p.Spec.Containers {
+			for _, e := range c.Env {
+				if e.Name == PodIdentityEnv {
+					has = true
+				}
+			}
+		}
+		if has {
+			continue
+		}
+		args := []string{"delete", "pod", p.Metadata.Name, "-n", namespace, "--ignore-not-found", "--wait=false"}
+		if _, err := r.Run(ctx, runx.Cmd{Name: "kubectl", Args: args}); err != nil {
+			return deleted, fmt.Errorf("deleting pod %s/%s: %w", namespace, p.Metadata.Name, err)
+		}
+		deleted = append(deleted, namespace+"/"+p.Metadata.Name)
+	}
+	return deleted, nil
+}

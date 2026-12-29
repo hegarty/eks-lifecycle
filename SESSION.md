@@ -15,6 +15,12 @@ even with the old config, queues no secret unit in either order (0 of 21). The i
 `down` stopped partway through; re-run it after this merges (BuildRunner rebuilds the image
 from `main`).
 
+The `up` after that partial `down` then failed on Loki and kube-prometheus-stack. Their PVs
+were left `Released` with dead claim uids, and Keycloak and Product Portfolio pods had no
+Pod Identity credentials. Fixed live on 2026-12-29, with the owner's approval: the two PVs
+were patched to drop the claim uid, and the apps were rolled out again (all five healthy).
+The same branch adds `up` hooks that do both automatically (ADR.md, "Same day").
+
 **Status as of 2026-12-14**: the full teardown/rebuild cycle is **automated and running in
 AWS CodePipeline**; the cluster is currently **down**. The latest changes (DevMoto identity
 units, ephemeral public edge, teardown fixes, provider mirror + parallelism 16) are under
