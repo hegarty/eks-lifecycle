@@ -135,6 +135,10 @@ infra:
       tier: foundation
       retain: true
       retain_reason: "IAM role shop_product_portfolio's CI assumes via GitHub OIDC to push images; CI is independent of the cluster, so it keeps working while the cluster is down"
+    - path: us-east-1/workloads/commerce-intel/github_push/shop_ingestor
+      tier: foundation
+      retain: true
+      retain_reason: "IAM role shop_ingestor's CI assumes via GitHub OIDC to push images; CI is independent of the cluster, so it keeps working while the cluster is down"
 
     # --- Identity (shop_docs ADR-0019): retained so a runtime teardown or
     # rebuild preserves accounts, passkeys, credentials and the public
