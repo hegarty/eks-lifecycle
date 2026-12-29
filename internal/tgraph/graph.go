@@ -39,7 +39,11 @@ type Node struct {
 	Tier         Tier
 	Retain       bool
 	RetainReason string
-	DependsOn    []string
+	// Protected nodes are never torn down, not even with --include-retained
+	// (e.g. every Secrets Manager unit: their values are populated out of
+	// band and can't be recreated by Terraform).
+	Protected bool
+	DependsOn []string
 }
 
 type Graph struct {
@@ -63,6 +67,10 @@ type Override struct {
 	Retain         bool
 	RetainReason   string
 	ExtraDependsOn []string
+	// Protected implies Retain and Tier foundation, and excludes the unit
+	// from every DownOrder, including DownOrder(true).
+	Protected       bool
+	ProtectedReason string
 }
 
 // ManifestSpec is a non-Terragrunt, kubectl-applied step (e.g. Karpenter's
@@ -109,6 +117,12 @@ func Build(units []UnitDep, manifests []ManifestSpec, apps []AppSpec, overrides 
 			n.Retain = ov.Retain
 			n.RetainReason = ov.RetainReason
 			n.DependsOn = append(n.DependsOn, ov.ExtraDependsOn...)
+			if ov.Protected {
+				n.Protected, n.Retain, n.Tier = true, true, TierFoundation
+				if n.RetainReason == "" {
+					n.RetainReason = ov.ProtectedReason
+				}
+			}
 		}
 		g.nodes[n.ID] = n
 	}
@@ -229,12 +243,15 @@ func (g *Graph) UpOrder() []string {
 
 // DownOrder returns node IDs in reverse dependency order (dependents before
 // their dependencies), excluding Tier==foundation / Retain==true nodes
-// unless includeRetained is set.
+// unless includeRetained is set. Protected nodes are always excluded.
 func (g *Graph) DownOrder(includeRetained bool) []string {
 	var out []string
 	for i := len(g.order) - 1; i >= 0; i-- {
 		id := g.order[i]
 		n := g.nodes[id]
+		if n.Protected {
+			continue
+		}
 		if !includeRetained && (n.Retain || n.Tier == TierFoundation) {
 			continue
 		}

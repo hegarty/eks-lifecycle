@@ -180,7 +180,7 @@ Three possible meanings of "down" were evaluated, per the task's cost model
 |---|---|---|---|
 | 1. Scale to zero | Node group desired size only | Everything, including the cluster | Only node compute (~$10-25/mo) — still pays EKS control plane (~$73), NAT (~$33+), NLB (~$16-18) |
 | **2. Disposable teardown (default)** | All of `eks/*`, `networking/{nat,internet_gateway,routes/*}` | `networking/vpc`, all of `workloads/commerce-intel/*`, budgets | Control plane + NAT + NLB + node costs — the large majority of run-rate |
-| 3. Full teardown | Everything, including retained foundations | Nothing | Everything — but RDS/S3/Secrets/ECR data is gone (RDS blocked by `deletion_protection` until a human disables it) |
+| 3. Full teardown | Everything, including retained foundations, except Secrets Manager secrets (never destroyed, 2026-12-29) | Secrets Manager secrets | Everything — but RDS/S3/ECR data is gone (RDS blocked by `deletion_protection` until a human disables it) |
 
 **Decision: Mode 2 is the default `down`.** It balances cost savings (eliminates the
 dominant fixed costs) against restoration time (`up` from this state re-creates the EKS
@@ -358,6 +358,48 @@ or config. It has its own role, which can only push to the runner repository. Re
 alternatives: rebuilding on merge from GitHub Actions (more moving parts, and it adds a
 trust path from GitHub into the account), and a drift check that fails the run (it detects
 the problem but still needs a person to fix it). The cost is about 3-5 minutes per run.
+
+**Update, 2026-12-29: Secrets Manager units are never destroyed, whatever `lifecycle.yaml`
+says.** A pipeline `down` tried to destroy `workloads/commerce-intel/secrets/shopify_devmoto_ingestor`,
+a unit added and applied on 2026-12-28 (eks-prod#52) without a matching retain entry here.
+The runner was current this time; the gap was the config itself. The platform role's
+explicit `secretsmanager:DeleteSecret` deny refused the call again (the secret, its value
+and its Terraform state are intact) and the run stopped there.
+
+Decision: retention of secrets no longer depends on someone remembering a YAML entry.
+- `buildGraph` reads every discovered unit's `module_path`. A unit using the
+  `secrets-manager` module is **protected**: a retained foundation, and left out of every
+  down order, **including `--include-retained`**.
+- The IAM deny stays as the second line of defence.
+- `lifecycle.yaml` still lists each secret unit with its reason, for readers; a missing
+  entry is now harmless.
+- Mode 3 (full teardown) therefore never deletes secrets. Removing a secret is a deliberate,
+  by-hand change in `eks-prod`, outside this tool.
+
+Rejected: a validation that fails `down` when a secret unit isn't listed (it still stops a
+teardown halfway and needs a person), and matching on the `secrets/` path (misses
+`eks/persistent/grafana_admin_secret`).
+
+**Same day: `up` repairs what a partial `down` leaves behind.** The next pipeline `up` failed:
+Loki and kube-prometheus-stack timed out (Helm atomic, 10 and 15 minutes), and Keycloak and
+Product Portfolio crash-looped. Both came from the `down` stopping halfway:
+- it had released the Loki and Grafana PVCs (the pre-delete step for `static_pvs`) but
+  stopped before destroying their PVs. The PVs stayed `Released`, still holding the deleted
+  claims' uids, so the reinstalled charts' PVCs could never bind;
+- it had destroyed the Pod Identity associations while the cluster kept running. Pods
+  recreated in that window got no credentials (Pod Identity injects them only at pod
+  creation) and still had none after `up` recreated the associations.
+
+Decision: two post-apply hooks in `up`.
+- After `persistent_volumes_unit`, any `Released` PV matching the persistent selector loses
+  its claimRef `uid`/`resourceVersion`. Name and namespace stay, so only the intended claim
+  can bind, and the volume's data is untouched.
+- After every unit using the `eks/pod_identity` module, controller-owned pods of each
+  associated service account that lack `AWS_CONTAINER_CREDENTIALS_FULL_URI` are deleted, so
+  their controller recreates them with credentials. This step is best effort: it warns
+  instead of failing `up`.
+
+Both steps do nothing after a complete `down`, which destroys the PVs and the cluster.
 
 The guardrails also tightened. The platform role can no longer delete OIDC or SAML providers,
 or change their client IDs. It also cannot delete objects in, or change lifecycle/versioning

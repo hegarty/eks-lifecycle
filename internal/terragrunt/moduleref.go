@@ -36,3 +36,26 @@ func ReadModuleRef(unitDir string) (ModuleRef, error) {
 	}
 	return ModuleRef{Path: string(pathMatch[1]), Version: string(versionMatch[1])}, nil
 }
+
+// SecretsManagerModule is the module every Secrets Manager unit uses.
+const SecretsManagerModule = "secrets-manager"
+
+// IsSecretsManagerUnit reports whether the unit in unitDir manages a Secrets
+// Manager secret. Such units are never destroyed by this tool: their values
+// are populated out of band and can't be recreated by re-applying Terraform
+// (the platform role also has an explicit deny on secretsmanager:DeleteSecret).
+// A unit whose module can't be read is treated as not a secret; discovery
+// already failed loudly for a missing terragrunt.hcl.
+func IsSecretsManagerUnit(unitDir string) bool {
+	return UsesModule(unitDir, SecretsManagerModule)
+}
+
+// PodIdentityModule is the module every EKS Pod Identity unit uses.
+const PodIdentityModule = "eks/pod_identity"
+
+// UsesModule reports whether the unit in unitDir uses the module at
+// modulePath (false if its terragrunt.hcl can't be read).
+func UsesModule(unitDir, modulePath string) bool {
+	ref, err := ReadModuleRef(unitDir)
+	return err == nil && ref.Path == modulePath
+}

@@ -157,3 +157,35 @@ func TestBuild_AppsOrderedWithInfraAndEachOther(t *testing.T) {
 		t.Errorf("shop-ingestor must precede shop-analytics, got %v", order)
 	}
 }
+
+// TestDownOrder_ProtectedNeverDestroyed: a protected unit (every Secrets
+// Manager unit) is left out of the down order even with --include-retained,
+// and is retained foundation whatever its override said, while its
+// dependents are still torn down.
+func TestDownOrder_ProtectedNeverDestroyed(t *testing.T) {
+	units := []UnitDep{
+		{Path: "workloads/secrets/app"},
+		{Path: "workloads/pod_identity/app", Dependencies: []string{"workloads/secrets/app"}},
+	}
+	overrides := map[string]Override{
+		"workloads/secrets/app": {Protected: true, ProtectedReason: "secret"},
+	}
+	g, err := Build(units, nil, nil, overrides)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	for _, include := range []bool{false, true} {
+		down := g.DownOrder(include)
+		if idx(down, "workloads/secrets/app") >= 0 {
+			t.Errorf("DownOrder(%v) must never include a protected unit, got %v", include, down)
+		}
+		if idx(down, "workloads/pod_identity/app") < 0 {
+			t.Errorf("DownOrder(%v) must still tear down the secret's dependents, got %v", include, down)
+		}
+	}
+	for _, n := range g.Nodes() {
+		if n.ID == "workloads/secrets/app" && (!n.Retain || n.Tier != TierFoundation || n.RetainReason != "secret") {
+			t.Errorf("protected unit should be a retained foundation with its reason, got %+v", n)
+		}
+	}
+}
