@@ -140,6 +140,27 @@ infra:
       retain: true
       retain_reason: "IAM role shop_ingestor's CI assumes via GitHub OIDC to push images; CI is independent of the cluster, so it keeps working while the cluster is down"
 
+    # shop_advertising (shop_docs ADR-0022). The Pod Identity role is the
+    # first retained pod_identity unit (owner decision 2026-12-30): its role
+    # and policy survive a down; the association is deleted with the cluster
+    # and recreated on up (up runs in dependency order, after eks/cluster).
+    - path: us-east-1/workloads/commerce-intel/ecr/shop-advertising
+      tier: foundation
+      retain: true
+      retain_reason: "holds pushed container images (last 10 tagged); not reproducible by re-applying Terraform"
+    - path: us-east-1/workloads/commerce-intel/secrets/google_ads_devmoto
+      tier: foundation
+      retain: true
+      retain_reason: "holds the devmoto-ads-mvp Google Ads service account key, populated out-of-band (imported 2026-12-30)"
+    - path: us-east-1/workloads/commerce-intel/github_push/shop_advertising
+      tier: foundation
+      retain: true
+      retain_reason: "IAM role shop_advertising's CI assumes via GitHub OIDC to push images; CI is independent of the cluster, so it keeps working while the cluster is down"
+    - path: us-east-1/workloads/commerce-intel/pod_identity/advertising
+      tier: foundation
+      retain: true
+      retain_reason: "IAM role eks-prod-shop-advertising, the only reader of commerce-intel/google-ads/devmoto (shop_docs ADR-0022); kept across down, its Pod Identity association is recreated on up"
+
     # --- Identity (shop_docs ADR-0019): retained so a runtime teardown or
     # rebuild preserves accounts, passkeys, credentials and the public
     # issuer. The identity DATA itself is in RDS (already retained).
