@@ -159,7 +159,11 @@ infra:
     - path: us-east-1/workloads/commerce-intel/pod_identity/advertising
       tier: foundation
       retain: true
-      retain_reason: "IAM role eks-prod-shop-advertising, the only reader of commerce-intel/google-ads/devmoto (shop_docs ADR-0022); kept across down, its Pod Identity association is recreated on up"
+      retain_reason: "IAM role eks-prod-shop-advertising, the only reader of commerce-intel/google-ads/devmoto (shop_docs ADR-0022), also reading the DB, devmoto-app OIDC client and its settings secrets; kept across down, its Pod Identity association is recreated on up"
+    - path: us-east-1/workloads/commerce-intel/secrets/advertising_devmoto
+      tier: foundation
+      retain: true
+      retain_reason: "holds shop_advertising's settings for devmoto (the /ads session key and the Google Ads customer ID; ADR-0022 amendment 1), populated out-of-band"
 
     # --- Identity (shop_docs ADR-0019): retained so a runtime teardown or
     # rebuild preserves accounts, passkeys, credentials and the public
